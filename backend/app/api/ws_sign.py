@@ -30,17 +30,17 @@ async def websocket_sign_endpoint(websocket: WebSocket):
             if not landmarks:
                 continue
 
-            # landmarks is a list of floats (e.g. 126 features)
-            landmark_history.append(landmarks)
+            # New clients send a full 30-frame window; accept single-frame clients
+            # too while they migrate to the batch contract.
+            if isinstance(landmarks[0], list):
+                sequence = landmarks[-30:]
+            else:
+                landmark_history.append(landmarks)
+                landmark_history = landmark_history[-30:]
+                sequence = landmark_history
 
-            # Maintain a sliding window of 30 frames
-            if len(landmark_history) > 30:
-                landmark_history.pop(0)
-
-            # Perform prediction once we have enough frames
-            # To increase responsiveness, we can classify every 5-10 frames (sliding overlap)
-            if len(landmark_history) >= 15:
-                label, confidence = sign_service.predict(landmark_history)
+            if len(sequence) >= 15:
+                label, confidence = sign_service.predict(sequence)
 
                 # Only broadcast prediction if it matches our confidence budget (e.g. >= 70%)
                 if confidence >= 0.70:

@@ -23,6 +23,20 @@ class SpeechService:
         except Exception as e:
             print(f"Failed to load faster-whisper model: {e}")
 
+    @staticmethod
+    def has_voice_activity(audio_data: bytes, rms_threshold: float = 0.01) -> bool:
+        """Return whether 16-bit PCM contains enough energy to justify Whisper work."""
+        if len(audio_data) < 2:
+            return False
+        import numpy as np
+
+        usable_length = len(audio_data) - (len(audio_data) % 2)
+        samples = np.frombuffer(audio_data[:usable_length], dtype=np.int16).astype(np.float32)
+        if samples.size == 0:
+            return False
+        rms = float(np.sqrt(np.mean(np.square(samples / 32768.0))))
+        return rms >= rms_threshold
+
     async def transcribe_chunk(self, audio_data: bytes) -> str:
         """
         Transcribes incoming PCM raw audio bytes (expected 16kHz mono).
@@ -47,7 +61,11 @@ class SpeechService:
             loop = asyncio.get_event_loop()
 
             def run_whisper():
-                segments, info = self.model.transcribe(audio_np, beam_size=5)
+                segments, _info = self.model.transcribe(
+                    audio_np,
+                    beam_size=1,
+                    vad_filter=True,
+                )
                 text = " ".join([segment.text for segment in segments])
                 return text.strip()
 

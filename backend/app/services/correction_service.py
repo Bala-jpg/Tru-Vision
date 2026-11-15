@@ -1,26 +1,20 @@
 try:
-    import google.generativeai as genai
+    from google import genai
 except ImportError:
     genai = None
 
 from app.config import settings
-from app.core.phrase_cache import lookup_phrase
-
-# Initialize Gemini if API key is provided
-if genai and settings.GEMINI_API_KEY:
-    genai.configure(api_key=settings.GEMINI_API_KEY)
+from app.core.phrase_cache import cache_phrase, lookup_phrase
 
 
 class CorrectionService:
     def __init__(self):
-        self.model_name = "gemini-1.5-flash"
-        self._model = None
-
-    @property
-    def model(self):
-        if self._model is None and genai and settings.GEMINI_API_KEY:
-            self._model = genai.GenerativeModel(self.model_name)
-        return self._model
+        self.model_name = settings.GEMINI_MODEL
+        self._client = (
+            genai.Client(api_key=settings.GEMINI_API_KEY)
+            if genai and settings.GEMINI_API_KEY
+            else None
+        )
 
     async def correct_sentence(self, raw_text: str) -> str:
         """
@@ -38,7 +32,7 @@ class CorrectionService:
             return cached
 
         # Step 2: Fallback to Gemini LLM
-        if not genai or not settings.GEMINI_API_KEY:
+        if not self._client:
             # Local fallback format if no API key is loaded
             return raw_text.capitalize() + "."
 
@@ -53,18 +47,18 @@ class CorrectionService:
         )
 
         try:
-            # We run in executor for async compatibility if calling sync libraries
-            # google-generativeai is synchronous under the hood for generate_content
+            # The SDK call is synchronous; move network I/O off FastAPI's event loop.
             import asyncio
 
-            loop = asyncio.get_event_loop()
-            response = await loop.run_in_executor(
-                None,
-                lambda: self.model.generate_content(
-                    prompt, generation_config={"temperature": 0.1, "max_output_tokens": 64}
-                ),
+            response = await asyncio.to_thread(
+                self._client.models.generate_content,
+                model=self.model_name,
+                contents=prompt,
+                config={"max_output_tokens": 64},
             )
-            return response.text.strip()
+            corrected = response.text.strip()
+            cache_phrase(raw_text, corrected)
+            return corrected
         except Exception as e:
             # Graceful fallback on API issues
             print(f"Gemini API correction failed: {e}")

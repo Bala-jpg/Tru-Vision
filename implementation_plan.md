@@ -1,4 +1,36 @@
-# TruVision — Phase 1: Architecture & Planning
+# TruVision — Architecture, Implementation & Project-Based Learning Plan
+
+## Project Progress (Living Checklist)
+
+| Phase | Status | Evidence / remaining validation |
+|-------|--------|---------------------------------|
+| 1. Codebase hygiene & Python setup | Implemented; baseline checks pass | `npm.cmd run lint`, `npm.cmd run typecheck`, extension build and backend pytest pass. Backend runs under Python 3.10.8. Baseline commits `ac235a5` and `8e94a7f` are present. |
+| 2. MV3 & real-time audio | Implementation present; manual validation pending | Popup preferences persist through `chrome.storage.local`; reconnect manager, top-level alarm recovery, offscreen audio decode/playback and tab-capture pipeline exist. Popup capture button obtains the one-use tab stream ID during a user action and starts/stops offscreen capture. Backend `/health` returned 200 and both WebSocket handshakes were exercised. Still needs loading `extension/dist` unpacked in Chrome, restarting the backend while the extension is connected, and audible offscreen playback with no console errors. |
+| 3. Client-side vision | Implemented; live-camera validation pending | Replaced the random generator with bundled MediaPipe Tasks Vision Hand Landmarker, normalized two hands into the backend's 126-feature shape, throttled inference to 10 FPS, and stream overlapping 30-frame batches. Backend batch contract test passes. Still needs a Chrome Meet/webcam run and DevTools frame inspection. |
+| 4. Dataset & LSTM | Pipeline implemented; data/training pending | Kaggle downloader, 126-feature hand normalizer, 30-frame preprocessor, two-layer LSTM trainer and held-out 80% threshold are in place. No Kaggle files/credentials are available here, so the model has not been trained or accuracy claimed. |
+| 5. Speech-to-text | Streaming VAD implemented; live model verification pending | PCM energy gate skips silent 16 kHz chunks; faster-whisper uses beam size 1 and Silero VAD. Faster-whisper weights are not installed/downloaded here, so live caption latency is unmeasured. |
+| 6. Correction & auth sync | Correction/cache implemented; Supabase sync validation pending | Correction uses the maintained GenAI client with configurable model name and an in-memory cache layered over the static phrase dictionary. Gemini API behavior and Supabase RLS persistence still need user credentials and an authenticated test account. |
+| 7. Meet integration & polish | Not started | Full live call, accessibility, latency and render performance validation. |
+
+### Project-based learning record
+
+Each phase is learned by changing and observing this application. Keep a short entry here when a phase is implemented: **project change**, **experiment or measurement**, and **what the result teaches**. Avoid treating the topic list as detached lecture notes.
+
+### Phase 2 manual validation checklist
+
+1. Run `npm run build`, open `chrome://extensions`, enable Developer mode, and load `extension/dist` as an unpacked extension.
+2. Start FastAPI, open the extension popup on a Meet tab, select **Test audio playback**, and confirm the short tone is audible with no offscreen console error.
+3. Select **Start live captions**, confirm the popup capture state changes to `active`, and have another Meet participant speak (or play speech in the captured tab). Confirm captions arrive and local tab audio remains audible.
+4. Stop and restart FastAPI while the extension stays connected. Watch `ws_connection_status` / the popup indicator transition through disconnect and reconnect, then verify messages resume.
+5. Turn each popup switch off and on, close/reopen the popup, and confirm stored settings persist. Disable sign recognition and confirm no webcam permission/capture remains active.
+
+- **Phase 1 — strict typing:** `websocket-recovery.ts` uses `ReturnType<typeof setInterval>` / `ReturnType<typeof setTimeout>` so the same timer fields remain correctly typed across browser and Node type environments. Run the extension typecheck after changing these fields and observe the compiler reject an incompatible timer/API value. The backend virtual environment pins the Python ABI separately from system Python; native AI wheels must match Python 3.10.8 here. Baseline commits `ac235a5` and `8e94a7f` are in history.
+- **Phase 2 — MV3 and audio:** `background/index.ts`, `websocket-recovery.ts`, and `offscreen/index.ts` demonstrate the split between an ephemeral service worker and an offscreen DOM document. The heartbeat is application traffic over the WebSocket; an alarm can wake a worker but is not itself proof that a socket survives worker suspension. `tabCapture.getMediaStreamId()` is deliberately called from the popup's button action because Chrome only permits tab capture after the user invokes the extension. Compare settings before and after closing/reopening the popup to observe persisted `chrome.storage.local` state. In Chrome, stop and restart FastAPI while watching the popup connection status, then play a valid base64 audio payload and inspect the offscreen console.
+- **Phase 3 — vision:** use the actual camera landmarks emitted by the MediaPipe task, inspect a hand’s wrist-relative coordinates as it moves closer/farther from the camera, and compare 10 FPS capture with Meet responsiveness. The experiment should show why normalization and throttling matter to both classification and page performance.
+- **Phase 4 — learning sequence:** `preprocessor.py` wrist-centers and scales each of 21 points on both hands, pads or uniformly samples each take to 30 frames, and writes a label map. `train.py` fits stacked LSTMs with coordinate noise and reports held-out accuracy. Once INCLUDE data is available, compare class balance and validation accuracy before/after augmentation; split videos rather than frames so one take cannot leak across training and validation.
+- **Phase 5 — speech:** `ws_speech.py` measures PCM energy before inference; `SpeechService` uses faster-whisper beam size 1 with Silero VAD. Compare silent and speech chunks to see the VAD gate skip model calls, then time the full captured-tab-to-caption path on short utterances.
+- **Phase 6 — correction and persistence:** compare a static dictionary hit, an in-memory hit and a Gemini fallback using the same unknown sign phrase; then sign in with a test Supabase user and verify its preference row is isolated by RLS. The original `gemini-1.5-flash` name was replaced with the configurable `GEMINI_MODEL` default because the current Google SDK/model guidance has moved on.
+- **Phase 7 — integration:** record an actual call’s overlay frame rate, end-to-end sign-to-speech delay and speech-to-caption delay, then use Chrome Performance traces to identify the code path responsible for any missed target.
 
 Real-time accessibility Chrome extension for Google Meet enabling bidirectional communication between speech-impaired ISL users and hearing participants.
 
@@ -560,7 +592,7 @@ graph TD
 
 | Metric | Target | Measurement |
 |--------|--------|-------------|
-| Extension bundle size | < 5 MB | Vite build output |
+| Extension code bundle size | < 5 MB compressed; model/WASM assets tracked separately | Vite output plus packaged asset sizes; current MediaPipe model/WASM assets total about 21.7 MB uncompressed |
 | Overlay render FPS | ≥ 30 FPS | Chrome DevTools Performance |
 | ISL detection latency | < 300ms | Landmark extraction + WS + inference |
 | Speech-to-text latency | < 500ms | Audio chunk + Whisper processing |
@@ -651,11 +683,14 @@ Stores user-specific extension configuration.
 create table public.user_preferences (
   user_id uuid references auth.users(id) on delete cascade primary key,
   updated_at timestamp with time zone default timezone('utc'::text, now()) not null,
-  caption_size text default 'medium'::text not null,
-  voice_type text default 'en-IN-Wavenet-B'::text not null,
-  theme text default 'dark'::text not null,
-  preferred_language text default 'en-US'::text not null,
-  accessibility_enabled boolean default true not null
+  tts_enabled boolean default true not null,
+  tts_voice text default 'en-IN-Wavenet-B' not null,
+  tts_speed real default 1.0 not null,
+  captions_enabled boolean default true not null,
+  caption_font_size text default 'medium' not null,
+  sign_detection_enabled boolean default true not null,
+  overlay_position text default 'bottom-right' not null,
+  overlay_opacity real default 0.9 not null
 );
 
 -- Enable Row Level Security
@@ -663,16 +698,20 @@ alter table public.user_preferences enable row level security;
 
 -- Policies
 create policy "Users can view their own preferences"
-  on public.user_preferences for select
+  on public.user_preferences for select to authenticated
   using (auth.uid() = user_id);
 
 create policy "Users can update their own preferences"
-  on public.user_preferences for update
-  using (auth.uid() = user_id);
+  on public.user_preferences for update to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
 
 create policy "Users can insert their own preferences"
-  on public.user_preferences for insert
+  on public.user_preferences for insert to authenticated
   with check (auth.uid() = user_id);
+
+-- Application queries use the user's access JWT and the anon key, so these
+-- policies are evaluated instead of a service-role key bypassing RLS.
 ```
 
 #### 2. `analytics_events`
@@ -708,14 +747,11 @@ create policy "Authenticated users can insert analytics"
 
 ---
 
-## Next Steps (Phase 2 Preview)
+## Remaining Work
 
-After approval, Phase 2 will:
-1. Initialize monorepo with the folder structure above
-2. Set up Vite + React + TypeScript for the extension
-3. Configure TailwindCSS
-4. Set up FastAPI backend scaffold with TensorFlow dependencies
-5. Configure linting (ESLint), formatting (Prettier), and commit hooks (Husky + commitlint)
-6. Create `.env.example` files for all services
-7. Add Kaggle dataset download script for INCLUDE
-8. Verify the extension loads in Chrome with a blank popup
+1. Finish the Phase 2 browser checklist above; the Chrome extension install, actual socket restart, camera/tab capture, and audible playback have not been verified in this workspace.
+2. Run the Phase 3 live-camera check after Phase 2 passes; inspect real 30-frame landmark payloads and profile Meet frame rate.
+3. Add local Kaggle API credentials, download INCLUDE, confirm the source table schema, prepare the target labels, train the LSTM, and report held-out accuracy. The model is not trained yet.
+4. Install the faster-whisper extra, run speech against real tab audio, and measure caption latency. The current backend is in mock recognition mode without the model.
+5. Apply `backend/supabase/migrations/001_user_preferences.sql`, configure Supabase URL and anon key plus a test user, then exercise the bearer-token preferences API and RLS policies. Add the extension sign-in/preferences-sync flow before calling this integrated.
+6. Configure Gemini and TTS credentials locally, verify uncached correction and generated speech, then run the complete Meet call and performance profile.

@@ -1,4 +1,7 @@
 import { MeetDOMAdapter } from './meet-dom-adapter'
+import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision'
+import type { NormalizedLandmark } from '@mediapipe/tasks-vision'
+import { normalizeHandLandmarks } from './landmarks'
 
 console.log('TruVision content script initialized.')
 
@@ -6,7 +9,11 @@ const domAdapter = MeetDOMAdapter.getInstance()
 
 let isSessionActive = false
 let webcamStream: MediaStream | null = null
-let captureInterval: ReturnType<typeof setInterval> | null = null
+let webcamVideo: HTMLVideoElement | null = null
+let handLandmarker: HandLandmarker | null = null
+let captureFrameId: number | null = null
+let preferencesLoaded = false
+let webcamInitGeneration = 0
 let preferences = {
   tts_enabled: true,
   captions_enabled: true,
@@ -16,6 +23,7 @@ let preferences = {
 // ─── Session Lifecycle ──────────────────────────────────────────────────────
 
 function checkSession() {
+  if (!preferencesLoaded) return
   const insideCall = domAdapter.isInsideCall()
   if (insideCall && !isSessionActive) {
     console.log('Google Meet call detected. Initializing TruVision session...')
@@ -91,31 +99,105 @@ function stopSession() {
 
 // ─── Webcam Capture (Landmark stub — MediaPipe wired in later) ───────────────
 
-function startWebcamCapture() {
-  navigator.mediaDevices
-    .getUserMedia({ video: { width: 640, height: 480 }, audio: false })
-    .then((stream) => {
-      webcamStream = stream
-      // 10 FPS mock landmark stream — replaced by real MediaPipe extraction in Phase 3
-      captureInterval = setInterval(() => {
-        if (!preferences.sign_detection_enabled) return
-        const mockLandmarks = Array.from({ length: 126 }, () => Math.random() * 0.1)
-        chrome.runtime.sendMessage({
-          type: 'STREAM_LANDMARKS',
-          payload: { landmarks: mockLandmarks },
-        })
-      }, 100)
+async function startWebcamCapture() {
+  if (!preferences.sign_detection_enabled || webcamStream) return
+  const generation = ++webcamInitGeneration
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 15 } },
+      audio: false,
     })
-    .catch((err: unknown) => {
-      console.warn('Failed to open webcam for gesture capture:', err)
+    if (
+      !isSessionActive ||
+      !preferences.sign_detection_enabled ||
+      generation !== webcamInitGeneration
+    ) {
+      stream.getTracks().forEach((track) => track.stop())
+      return
+    }
+    webcamStream = stream
+
+    const video = document.createElement('video')
+    video.autoplay = true
+    video.muted = true
+    video.playsInline = true
+    video.srcObject = stream
+    video.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;'
+    document.documentElement.appendChild(video)
+    webcamVideo = video
+    await video.play()
+    if (generation !== webcamInitGeneration || !preferences.sign_detection_enabled) return
+
+    const wasm = await FilesetResolver.forVisionTasks(chrome.runtime.getURL('mediapipe/wasm'))
+    if (generation !== webcamInitGeneration || !preferences.sign_detection_enabled) return
+    handLandmarker = await HandLandmarker.createFromOptions(wasm, {
+      baseOptions: {
+        modelAssetPath: chrome.runtime.getURL('mediapipe/hand_landmarker.task'),
+      },
+      runningMode: 'VIDEO',
+      numHands: 2,
+      minHandDetectionConfidence: 0.5,
+      minHandPresenceConfidence: 0.5,
+      minTrackingConfidence: 0.5,
     })
+    if (generation !== webcamInitGeneration || !preferences.sign_detection_enabled) {
+      handLandmarker.close()
+      handLandmarker = null
+      return
+    }
+
+    let lastInferenceTime = 0
+    let lastVideoTime = -1
+    const frames: number[][] = []
+    let framesSinceSend = 0
+    const capture = (now: number) => {
+      captureFrameId = requestAnimationFrame(capture)
+      if (!preferences.sign_detection_enabled || !handLandmarker || !webcamVideo) return
+      if (now - lastInferenceTime < 100 || webcamVideo.currentTime === lastVideoTime) return
+
+      lastInferenceTime = now
+      lastVideoTime = webcamVideo.currentTime
+      const result = handLandmarker.detectForVideo(webcamVideo, Math.round(now))
+      const hands = result.landmarks.flatMap((points, index) => {
+        const side = result.handednesses[index]?.[0]?.categoryName
+        return side === 'Left' || side === 'Right'
+          ? [{ side: side as 'Left' | 'Right', points: points as NormalizedLandmark[] }]
+          : []
+      })
+      frames.push(normalizeHandLandmarks(hands))
+      if (frames.length > 30) frames.shift()
+      framesSinceSend += 1
+
+      if (frames.length === 30 && framesSinceSend >= 5) {
+        framesSinceSend = 0
+        void chrome.runtime
+          .sendMessage({
+            type: 'STREAM_LANDMARKS',
+            payload: { landmarks: frames, frame_count: frames.length, timestamp: Date.now() },
+          })
+          .catch((error: unknown) => {
+            console.warn('Failed to forward MediaPipe landmarks:', error)
+          })
+      }
+    }
+    captureFrameId = requestAnimationFrame(capture)
+  } catch (error) {
+    console.warn('Failed to initialize webcam or MediaPipe hand landmarks:', error)
+    stopWebcamCapture()
+  }
 }
 
 function stopWebcamCapture() {
-  if (captureInterval) {
-    clearInterval(captureInterval)
-    captureInterval = null
+  webcamInitGeneration += 1
+  if (captureFrameId !== null) {
+    cancelAnimationFrame(captureFrameId)
+    captureFrameId = null
   }
+  handLandmarker?.close()
+  handLandmarker = null
+  webcamVideo?.pause()
+  webcamVideo?.remove()
+  webcamVideo = null
   webcamStream?.getTracks().forEach((t) => t.stop())
   webcamStream = null
 }
@@ -138,10 +220,7 @@ chrome.runtime.onMessage.addListener(
         const confidence = Math.round((payload.confidence as number) * 100)
         panel.innerHTML = `Sign: <strong style="color:#64B5F6;">${sign}</strong> <span style="color:#888;">(${confidence}%)</span>`
 
-        // Phase 1: Request TTS audio synthesis for this sign
-        if (preferences.tts_enabled) {
-          chrome.runtime.sendMessage({ type: 'PLAY_TTS_AUDIO', payload: { audioBase64: '' } })
-        }
+        // TTS playback starts here once the backend supplies synthesized audio.
       }
     } else if (type === 'SPEECH_TRANSCRIBED') {
       if (!preferences.captions_enabled) return
@@ -162,12 +241,21 @@ chrome.storage.local.get('user_preferences', (result) => {
   if (storedPreferences && typeof storedPreferences === 'object') {
     preferences = { ...preferences, ...storedPreferences }
   }
+  preferencesLoaded = true
 })
 
 chrome.storage.onChanged.addListener((changes) => {
   const updatedPreferences = changes['user_preferences']?.newValue
   if (updatedPreferences && typeof updatedPreferences === 'object') {
+    const wasSignDetectionEnabled = preferences.sign_detection_enabled
     preferences = { ...preferences, ...updatedPreferences }
+    if (isSessionActive && wasSignDetectionEnabled !== preferences.sign_detection_enabled) {
+      if (preferences.sign_detection_enabled) {
+        void startWebcamCapture()
+      } else {
+        stopWebcamCapture()
+      }
+    }
   }
 })
 

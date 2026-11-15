@@ -28,6 +28,7 @@ export class AudioPlayer {
     if (!this.audioCtx) return
 
     try {
+      if (this.audioCtx.state === 'suspended') await this.audioCtx.resume()
       // Convert base64 to ArrayBuffer
       const binaryString = window.atob(base64Data)
       const len = binaryString.length
@@ -57,6 +58,7 @@ export class AudioPlayer {
       console.log('TTS Audio playback started.')
     } catch (e) {
       console.error('Audio decoding or playback failed:', e)
+      throw e
     }
   }
 

@@ -11,10 +11,12 @@ export class WebSocketRecoveryManager<T = unknown> {
 
   constructor(wsUrl: string) {
     this.wsUrl = wsUrl
-    this.initAlarmKeepalive()
   }
 
-  public connect(onMessage: (msg: T) => void) {
+  public connect(onMessage?: (msg: T) => void) {
+    if (onMessage) {
+      this.onMessageCallback = onMessage
+    }
     if (
       this.ws &&
       (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
@@ -22,7 +24,6 @@ export class WebSocketRecoveryManager<T = unknown> {
       return
     }
 
-    this.onMessageCallback = onMessage
     this.isIntentionalDisconnect = false
     this.updateStatus('connecting')
 
@@ -123,22 +124,6 @@ export class WebSocketRecoveryManager<T = unknown> {
     if (this.keepAliveInterval) {
       clearInterval(this.keepAliveInterval)
       this.keepAliveInterval = null
-    }
-  }
-
-  private initAlarmKeepalive() {
-    // MV3 Service Worker keepalive. Sets chrome alarm to wake worker up if terminated
-    if (typeof chrome !== 'undefined' && chrome.alarms) {
-      chrome.alarms.create('ws-keepalive', { periodInMinutes: 0.5 })
-      chrome.alarms.onAlarm.addListener((alarm: chrome.alarms.Alarm) => {
-        if (alarm.name === 'ws-keepalive') {
-          console.log('Waking service worker via keepalive alarm.')
-          // If disconnected, try reconnecting
-          if (this.ws && this.ws.readyState === WebSocket.CLOSED && this.onMessageCallback) {
-            this.connect(this.onMessageCallback)
-          }
-        }
-      })
     }
   }
 

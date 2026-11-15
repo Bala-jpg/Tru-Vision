@@ -6,11 +6,12 @@ from app.models.schemas import CorrectionRequest, CorrectionResponse
 from app.services.correction_service import CorrectionService
 
 router = APIRouter()
+correction_service = CorrectionService()
 
 
 # Dependency provider for CorrectionService
 def get_correction_service():
-    return CorrectionService()
+    return correction_service
 
 
 @router.post("/correct", response_model=CorrectionResponse)

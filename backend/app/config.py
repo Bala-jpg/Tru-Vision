@@ -11,9 +11,10 @@ class Settings(BaseSettings):
     JWT_SECRET: str = "default_secret_please_change_in_production"
 
     SUPABASE_URL: str = ""
-    SUPABASE_SERVICE_KEY: str = ""
+    SUPABASE_ANON_KEY: str = ""
 
     GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-3.8-flash"
 
     GOOGLE_APPLICATION_CREDENTIALS: str | None = None
     GOOGLE_TTS_KEY: str | None = None

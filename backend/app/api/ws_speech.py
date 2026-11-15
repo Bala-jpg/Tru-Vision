@@ -32,7 +32,12 @@ async def websocket_speech_endpoint(websocket: WebSocket):
                 # Transcribe once we accumulate sufficient audio (e.g. ~1 second of audio)
                 # 1 second of 16kHz 16-bit mono is 32000 bytes
                 if len(audio_buffer) >= 32000:
-                    text = await speech_service.transcribe_chunk(bytes(audio_buffer))
+                    audio_segment = bytes(audio_buffer)
+                    audio_buffer.clear()
+                    if not speech_service.has_voice_activity(audio_segment):
+                        continue
+
+                    text = await speech_service.transcribe_chunk(audio_segment)
 
                     if text:
                         response = {
@@ -42,8 +47,6 @@ async def websocket_speech_endpoint(websocket: WebSocket):
                         }
                         await websocket.send_text(json.dumps(response))
 
-                    # Clear buffer
-                    audio_buffer.clear()
             else:
                 # Handle text frames if sent (e.g. metadata or control commands)
                 pass

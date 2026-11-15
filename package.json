@@ -8,6 +8,7 @@
     "lint": "npm run lint --prefix extension",
     "typecheck": "npm run typecheck --prefix extension",
     "build": "npm run build --prefix extension",
+    "validate:phase2": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/validate-phase2.ps1",
     "format": "npm run format --prefix extension",
     "test": "npm run typecheck && npm run lint"
   },
