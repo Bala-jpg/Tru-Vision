@@ -4,11 +4,23 @@
   "version": "0.1.0",
   "minimum_chrome_version": "120",
   "description": "Real-time ISL accessibility and translation for Google Meet",
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
   "permissions": ["activeTab", "tabCapture", "offscreen", "storage", "scripting", "alarms"],
-  "host_permissions": ["*://meet.google.com/*"],
+  "host_permissions": [
+    "*://meet.google.com/*",
+    "http://localhost:8000/*",
+    "http://127.0.0.1:8000/*"
+  ],
   "web_accessible_resources": [
     {
-      "resources": ["mediapipe/hand_landmarker.task", "mediapipe/wasm/*"],
+      "resources": [
+        "content.js",
+        "assets/*",
+        "mediapipe/hand_landmarker.task",
+        "mediapipe/wasm/*"
+      ],
       "matches": ["*://meet.google.com/*"]
     }
   ],
@@ -19,7 +31,7 @@
   "content_scripts": [
     {
       "matches": ["*://meet.google.com/*"],
-      "js": ["content.js"],
+      "js": ["content-loader.js"],
       "run_at": "document_idle"
     }
   ],

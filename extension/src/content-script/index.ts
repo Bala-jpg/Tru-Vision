@@ -1,9 +1,11 @@
 import { MeetDOMAdapter } from './meet-dom-adapter'
 import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision'
+import ModuleFactory from '@mediapipe/tasks-vision/vision_wasm_module_internal.js'
 import type { NormalizedLandmark } from '@mediapipe/tasks-vision'
 import { normalizeHandLandmarks } from './landmarks'
+import { PhraseAccumulator } from './phrase-accumulator'
 
-console.log('TruVision content script initialized.')
+console.log('[TruVision] Content script initialized on Google Meet.')
 
 const domAdapter = MeetDOMAdapter.getInstance()
 
@@ -16,9 +18,74 @@ let preferencesLoaded = false
 let webcamInitGeneration = 0
 let preferences = {
   tts_enabled: true,
+  tts_voice: 'en-IN-Wavenet-B',
+  tts_speed: 1.0,
   captions_enabled: true,
   sign_detection_enabled: true,
 }
+
+function getOverlayShadow(): ShadowRoot | null {
+  const anchor = document.getElementById('truvision-overlay-root')
+  return anchor?.shadowRoot ?? null
+}
+
+function updateSignsUI(sign?: string, confidence?: number, phraseWords?: string[]) {
+  const shadow = getOverlayShadow()
+  if (!shadow) return
+
+  if (sign !== undefined) {
+    const signsPanel = shadow.getElementById('truvision-signs-panel')
+    if (signsPanel) {
+      const confText =
+        confidence !== undefined ? ` <span style="color:#888;">(${Math.round(confidence * 100)}%)</span>` : ''
+      signsPanel.innerHTML = `Sign: <strong style="color:#64B5F6;">${sign}</strong>${confText}`
+    }
+  }
+
+  if (phraseWords !== undefined) {
+    const phrasePanel = shadow.getElementById('truvision-phrase-panel')
+    if (phrasePanel) {
+      if (phraseWords.length > 0) {
+        phrasePanel.innerHTML = `Phrase: <span style="color:#fff;">${phraseWords.join(' ')}</span>`
+      } else {
+        phrasePanel.innerHTML = ''
+      }
+    }
+  }
+}
+
+function updateSpokenUI(sentence: string) {
+  const shadow = getOverlayShadow()
+  if (!shadow) return
+  const spokenPanel = shadow.getElementById('truvision-spoken-panel')
+  if (spokenPanel) {
+    spokenPanel.innerHTML = `Spoken: <span style="color:#81C784;">"${sentence}"</span>`
+  }
+}
+
+const phraseAccumulator = new PhraseAccumulator({
+  duplicateDebounceMs: 1200,
+  pauseThresholdMs: 1500,
+  onSignAdded: (sign, phrase) => {
+    updateSignsUI(sign, undefined, phrase)
+  },
+  onPhraseComplete: (phrase) => {
+    if (!phrase.trim()) return
+    chrome.runtime
+      .sendMessage({
+        type: 'SPEAK_PHRASE',
+        payload: {
+          phrase,
+          voice: preferences.tts_voice,
+          speed: preferences.tts_speed,
+          tts_enabled: preferences.tts_enabled,
+        },
+      })
+      .catch((error: unknown) => {
+        console.warn('Failed to forward phrase for speech synthesis:', error)
+      })
+  },
+})
 
 // ─── Session Lifecycle ──────────────────────────────────────────────────────
 
@@ -69,9 +136,11 @@ function startSession() {
             <span style="width:8px;height:8px;background:#4CAF50;border-radius:50%;display:inline-block;"></span>
             <strong style="font-size:14px; color:#64B5F6;">TruVision</strong>
           </div>
-          <div id="truvision-signs-panel" style="color:#ccc; margin-bottom:6px;">
+          <div id="truvision-signs-panel" style="color:#ccc; margin-bottom:4px;">
             Sign: <strong style="color:#64B5F6;">—</strong>
           </div>
+          <div id="truvision-phrase-panel" style="color:#aaa; font-size:12px; margin-bottom:4px; min-height:16px;"></div>
+          <div id="truvision-spoken-panel" style="color:#81C784; font-size:12px; margin-bottom:8px; min-height:16px;"></div>
           <div id="truvision-captions-panel" style="color:#ccc; font-style:italic;">
             Waiting for audio...
           </div>
@@ -92,6 +161,7 @@ function startSession() {
 
 function stopSession() {
   isSessionActive = false
+  phraseAccumulator.reset()
   document.getElementById('truvision-overlay-root')?.remove()
   chrome.runtime.sendMessage({ type: 'STOP_SESSION' })
   stopWebcamCapture()
@@ -102,11 +172,13 @@ function stopSession() {
 async function startWebcamCapture() {
   if (!preferences.sign_detection_enabled || webcamStream) return
   const generation = ++webcamInitGeneration
+  console.log('[TruVision] Initializing webcam capture (generation ' + generation + ')...')
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 15 } },
       audio: false,
     })
+    console.log('[TruVision] Webcam access granted.')
     if (
       !isSessionActive ||
       !preferences.sign_detection_enabled ||
@@ -128,11 +200,24 @@ async function startWebcamCapture() {
     await video.play()
     if (generation !== webcamInitGeneration || !preferences.sign_detection_enabled) return
 
-    const wasm = await FilesetResolver.forVisionTasks(chrome.runtime.getURL('mediapipe/wasm'))
+    // Import the ESM glue as trusted extension code. MediaPipe's default loader
+    // injects a classic script into the host page, which cannot populate the
+    // content script's isolated global. The factory is already registered by
+    // the static import, so suppress the runtime script-loader URL.
+    const isolatedGlobal = globalThis as typeof globalThis & {
+      ModuleFactory: typeof ModuleFactory
+    }
+    isolatedGlobal.ModuleFactory = ModuleFactory
+    const wasmUrl = chrome.runtime.getURL('mediapipe/wasm')
+    console.log('[TruVision] Resolving MediaPipe WASM from:', wasmUrl)
+    const wasm = await FilesetResolver.forVisionTasks(wasmUrl, true)
+    wasm.wasmLoaderPath = ''
     if (generation !== webcamInitGeneration || !preferences.sign_detection_enabled) return
+    const modelAssetPath = chrome.runtime.getURL('mediapipe/hand_landmarker.task')
+    console.log('[TruVision] Loading MediaPipe HandLandmarker model:', modelAssetPath)
     handLandmarker = await HandLandmarker.createFromOptions(wasm, {
       baseOptions: {
-        modelAssetPath: chrome.runtime.getURL('mediapipe/hand_landmarker.task'),
+        modelAssetPath,
       },
       runningMode: 'VIDEO',
       numHands: 2,
@@ -140,6 +225,7 @@ async function startWebcamCapture() {
       minHandPresenceConfidence: 0.5,
       minTrackingConfidence: 0.5,
     })
+    console.log('[TruVision] MediaPipe HandLandmarker ready. Tracking hands...')
     if (generation !== webcamInitGeneration || !preferences.sign_detection_enabled) {
       handLandmarker.close()
       handLandmarker = null
@@ -150,6 +236,7 @@ async function startWebcamCapture() {
     let lastVideoTime = -1
     const frames: number[][] = []
     let framesSinceSend = 0
+    let consecutiveNoHandFrames = 0
     const capture = (now: number) => {
       captureFrameId = requestAnimationFrame(capture)
       if (!preferences.sign_detection_enabled || !handLandmarker || !webcamVideo) return
@@ -164,31 +251,66 @@ async function startWebcamCapture() {
           ? [{ side: side as 'Left' | 'Right', points: points as NormalizedLandmark[] }]
           : []
       })
+
+      if (hands.length === 0) {
+        consecutiveNoHandFrames++
+        // If user dropped their hands for 1+ seconds, clear stale window and finalize ongoing phrase
+        if (consecutiveNoHandFrames >= 10) {
+          if (frames.length > 0) {
+            frames.length = 0
+          }
+          phraseAccumulator.finalizePhrase()
+          const shadow = getOverlayShadow()
+          const signsPanel = shadow?.getElementById('truvision-signs-panel')
+          if (signsPanel && signsPanel.innerHTML.includes('Tracking hand')) {
+            signsPanel.innerHTML = `Sign: <strong style="color:#64B5F6;">—</strong>`
+          }
+        }
+      } else {
+        consecutiveNoHandFrames = 0
+        const shadow = getOverlayShadow()
+        const signsPanel = shadow?.getElementById('truvision-signs-panel')
+        if (signsPanel && signsPanel.innerHTML.includes('—')) {
+          signsPanel.innerHTML = `Sign: <span style="color:#FFB74D;">Tracking hand...</span>`
+        }
+      }
+
       frames.push(normalizeHandLandmarks(hands))
       if (frames.length > 30) frames.shift()
       framesSinceSend += 1
 
+      // Hand Activity Gate: require at least 15 frames in the 30-frame window to contain active hands
       if (frames.length === 30 && framesSinceSend >= 5) {
         framesSinceSend = 0
-        void chrome.runtime
-          .sendMessage({
-            type: 'STREAM_LANDMARKS',
-            payload: { landmarks: frames, frame_count: frames.length, timestamp: Date.now() },
-          })
-          .catch((error: unknown) => {
-            console.warn('Failed to forward MediaPipe landmarks:', error)
-          })
+        const activeHandFrames = frames.filter((frame) => frame.some((v) => v !== 0)).length
+        if (activeHandFrames >= 15) {
+          void chrome.runtime
+            .sendMessage({
+              type: 'STREAM_LANDMARKS',
+              payload: { landmarks: frames, frame_count: frames.length, timestamp: Date.now() },
+            })
+            .catch((error: unknown) => {
+              console.warn('Failed to forward MediaPipe landmarks:', error)
+            })
+        }
       }
     }
     captureFrameId = requestAnimationFrame(capture)
   } catch (error) {
-    console.warn('Failed to initialize webcam or MediaPipe hand landmarks:', error)
+    const errorMsg = error instanceof Error ? error.message : String(error)
+    console.error('[TruVision] Failed to initialize webcam or MediaPipe hand landmarks:', error)
+    const shadow = getOverlayShadow()
+    const signsPanel = shadow?.getElementById('truvision-signs-panel')
+    if (signsPanel) {
+      signsPanel.innerHTML = `<span style="color:#ef5350;">Vision error: ${errorMsg}</span>`
+    }
     stopWebcamCapture()
   }
 }
 
 function stopWebcamCapture() {
   webcamInitGeneration += 1
+  phraseAccumulator.reset()
   if (captureFrameId !== null) {
     cancelAnimationFrame(captureFrameId)
     captureFrameId = null
@@ -214,13 +336,21 @@ chrome.runtime.onMessage.addListener(
 
     if (type === 'SIGN_RECOGNIZED') {
       if (!preferences.sign_detection_enabled) return
-      const panel = shadow.getElementById('truvision-signs-panel')
-      if (panel) {
-        const sign = payload.sign as string
-        const confidence = Math.round((payload.confidence as number) * 100)
-        panel.innerHTML = `Sign: <strong style="color:#64B5F6;">${sign}</strong> <span style="color:#888;">(${confidence}%)</span>`
-
-        // TTS playback starts here once the backend supplies synthesized audio.
+      const sign = typeof payload.sign === 'string' ? payload.sign : ''
+      const confidence = typeof payload.confidence === 'number' ? payload.confidence : 0
+      console.log(`[TruVision] Sign recognized: ${sign} (${Math.round(confidence * 100)}%)`)
+      if (sign) {
+        updateSignsUI(sign, confidence)
+        phraseAccumulator.addSign(sign, confidence)
+      }
+    } else if (type === 'PHRASE_SPOKEN') {
+      const corrected =
+        (typeof payload.corrected === 'string' && payload.corrected) ||
+        (typeof payload.original === 'string' && payload.original) ||
+        ''
+      if (corrected) {
+        updateSpokenUI(corrected)
+        updateSignsUI(undefined, undefined, [])
       }
     } else if (type === 'SPEECH_TRANSCRIBED') {
       if (!preferences.captions_enabled) return

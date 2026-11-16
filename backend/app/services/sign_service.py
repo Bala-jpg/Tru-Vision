@@ -1,115 +1,110 @@
-import json
+"""Unified SignService coordinating gesture analysis, static pose classification,
+and neural sequence engines.
+"""
+
+from __future__ import annotations
+
 import os
+from pathlib import Path
+from typing import Tuple
 
 import numpy as np
 
-# Gracefully import tensorflow to avoid crash if not installed
-try:
-    import tensorflow as tf
-except ImportError:
-    tf = None
+from app.services.gesture_analyzer import MotionAnalyzer, StaticPoseClassifier
+from app.services.sign_engine import (
+    BaseSignEngine,
+    LSTMSignEngine,
+    MockSignEngine,
+    TransformerSignEngine,
+)
 
 
 class SignService:
-    def __init__(self):
-        self.model: object | None = None
-        self.label_map: dict = {}
-        self.model_path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
-            "ml",
-            "sign_model",
-            "weights",
-        )
-        self.label_map_path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
-            "ml",
-            "data",
-            "label_map.json",
-        )
-        self.load_model()
-        self.load_label_map()
+    """Coordinates real-time sign recognition with motion energy gating,
+    static pose extraction, and pluggable neural sequence engines.
+    """
 
-    def load_model(self):
-        if tf is None:
-            print("TensorFlow not installed. Sign classification running in mock mode.")
-            return
+    def __init__(self, engine_type: str | None = None):
+        base_dir = Path(__file__).resolve().parent.parent.parent
+        self.weights_dir = base_dir / "ml" / "sign_model" / "weights"
+        self.label_map_path = base_dir / "ml" / "data" / "label_map.json"
 
-        # Look for saved model weights
-        h5_path = os.path.join(self.model_path, "sign_lstm_model.h5")
-        if os.path.exists(h5_path):
-            try:
-                self.model = tf.keras.models.load_model(h5_path)
-                print(f"Loaded trained LSTM model from {h5_path}")
-            except Exception as e:
-                print(f"Failed to load LSTM model from {h5_path}: {e}")
-        else:
-            print("No pre-trained LSTM weights found. Initializing dummy/mock sign inference.")
+        # Allow selecting engine via parameter or env var: "transformer", "lstm", or "mock"
+        chosen_engine = engine_type or os.getenv("TRUVISION_SIGN_ENGINE", "lstm").lower()
+        self.engine: BaseSignEngine = self._init_engine(chosen_engine)
+        self.label_map = getattr(self.engine, "label_map", {})
 
-    def load_label_map(self):
-        if os.path.exists(self.label_map_path):
-            try:
-                with open(self.label_map_path) as f:
-                    self.label_map = json.load(f)
-                print("Loaded label map mapping indices to signs.")
-            except Exception as e:
-                print(f"Failed to load label map: {e}")
-        else:
-            # Default placeholder labels for MVP testing
-            self.label_map = {
-                "0": "hello",
-                "1": "thank you",
-                "2": "sorry",
-                "3": "need help",
-                "4": "water",
-                "5": "yes",
-                "6": "no",
-                "7": "wait",
-                "8": "stop",
-                "9": "meeting",
-            }
+    def _init_engine(self, engine_type: str) -> BaseSignEngine:
+        lstm_weights = self.weights_dir / "sign_lstm_model.h5"
+        transformer_weights = self.weights_dir / "sign_transformer_model.keras"
 
-    def predict(self, landmarks_sequence: list) -> tuple[str, float]:
-        """
-        Classifies a sequence of landmarks (expected shape: 30 frames x feature_dims).
-        Returns a tuple of (predicted_sign_label, confidence_score).
+        if engine_type == "transformer":
+            transformer_engine = TransformerSignEngine(transformer_weights, self.label_map_path)
+            if transformer_engine.is_ready:
+                print("[SignService] Active engine: TransformerSignEngine")
+                return transformer_engine
+            print("[SignService] Transformer weights not ready; falling back to LSTM.")
+
+        # Default / Fallback: LSTM engine
+        lstm_engine = LSTMSignEngine(lstm_weights, self.label_map_path)
+        if lstm_engine.is_ready:
+            print("[SignService] Active engine: LSTMSignEngine")
+            return lstm_engine
+
+        print("[SignService] Neural weights unavailable. Active engine: MockSignEngine")
+        return MockSignEngine()
+
+    def set_engine(self, engine: BaseSignEngine) -> None:
+        """Switch active engine dynamically at runtime."""
+        self.engine = engine
+        self.label_map = getattr(engine, "label_map", {})
+
+    def predict(self, landmarks_sequence: list) -> Tuple[str, float]:
+        """Classify a 30-frame sequence of landmarks (expected shape: [30, 126]).
+
+        Pipeline:
+        1. Check active hand ratio (suppress empty/no-hand sequences).
+        2. Analyze motion energy:
+           - Low motion: Evaluate static pose geometry (Open Palm, Thumbs Up, Fist, Peace).
+             If no static pose matches, return 'idle' (prevents LSTM hallucinations).
+           - High motion: Delegate to active neural sequence engine (LSTM or Transformer).
         """
         if not landmarks_sequence:
             return "unknown", 0.0
 
-        # Ensure correct length (pad or truncate to 30 frames)
         target_len = 30
         seq_len = len(landmarks_sequence)
+        padding_dims = len(landmarks_sequence[0]) if seq_len > 0 else 126
 
         if seq_len < target_len:
-            # Pad with zeros
-            padding_dims = len(landmarks_sequence[0]) if seq_len > 0 else 126
             padding = [[0.0] * padding_dims] * (target_len - seq_len)
-            sequence = landmarks_sequence + padding
+            seq_list = landmarks_sequence + padding
         else:
-            # Truncate
-            sequence = landmarks_sequence[:target_len]
+            seq_list = landmarks_sequence[:target_len]
 
-        # Check if we run mock inference
-        if self.model is None:
-            # Random mock choice from label map for testing client-server flow
-            import random
+        seq_array = np.array(seq_list, dtype=np.float32)
 
-            random.seed(
-                sum(landmarks_sequence[0]) if landmarks_sequence and landmarks_sequence[0] else 42
-            )
-            mock_idx = str(random.randint(0, len(self.label_map) - 1))
-            label = self.label_map.get(mock_idx, "hello")
-            confidence = float(random.uniform(0.75, 0.98))
-            return label, confidence
+        # 1. Active Frame Gate: at least 40% of frames must contain active hand landmarks
+        active_ratio = MotionAnalyzer.active_frame_ratio(seq_array)
+        if active_ratio < 0.40:
+            return "idle", 0.0
 
-        try:
-            # Prepare input tensor shape (1, 30, feature_dims)
-            input_tensor = np.expand_dims(np.array(sequence, dtype=np.float32), axis=0)
-            predictions = self.model.predict(input_tensor, verbose=0)[0]
-            max_idx = int(np.argmax(predictions))
-            confidence = float(predictions[max_idx])
-            label = self.label_map.get(str(max_idx), "unknown")
-            return label, confidence
-        except Exception as e:
-            print(f"LSTM prediction error: {e}")
-            return "error", 0.0
+        # 2. Motion Energy Gate: measure displacement across frames
+        motion_energy = MotionAnalyzer.compute_motion_energy(seq_array)
+
+        # Static / Held Pose threshold (~0.22 mean displacement)
+        if motion_energy < 0.22:
+            # Find the latest active frame in the window
+            active_frames = [f for f in seq_array if np.any(f != 0.0)]
+            latest_frame = active_frames[-1] if active_frames else seq_array[-1]
+
+            static_result = StaticPoseClassifier.classify_frame(latest_frame)
+            if static_result:
+                pose_name, pose_conf = static_result
+                return pose_name, pose_conf
+
+            # Low motion with no defined static pose is natural rest / idle
+            return "idle", 0.0
+
+        # 3. Dynamic Motion: Delegate to neural sequence engine
+        return self.engine.predict(seq_array)

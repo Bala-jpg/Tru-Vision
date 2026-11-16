@@ -95,6 +95,88 @@ chrome.runtime.onStartup.addListener(() => {
   initWebSockets()
 })
 
+// ─── TTS and Sentence Correction Orchestration ─────────────────────────────
+
+async function playTtsAudio(audioBase64: string): Promise<Record<string, string>> {
+  await createOffscreenDocument()
+  let lastError: Error | null = null
+  for (let attempt = 0; attempt < 10; attempt++) {
+    try {
+      const response = (await chrome.runtime.sendMessage({
+        type: 'PLAY_AUDIO_SRC',
+        payload: { audioBase64 },
+      })) as Record<string, string> | undefined
+      if (response) {
+        return response
+      }
+    } catch (err: unknown) {
+      lastError = err instanceof Error ? err : new Error(String(err))
+    }
+    await new Promise((resolve) => setTimeout(resolve, 80))
+  }
+  return {
+    status: 'playback_failed',
+    error: lastError ? lastError.message : 'No response from offscreen document.',
+  }
+}
+
+async function handleSpeakPhrase(
+  phrase: string,
+  options: { voice?: string; speed?: number; ttsEnabled?: boolean; tabId?: number } = {}
+): Promise<{ status: string; original: string; corrected: string; error?: string }> {
+  const { voice = 'en-IN-Wavenet-B', speed = 1.0, ttsEnabled = true, tabId } = options
+  let correctedText = phrase
+
+  try {
+    const correctRes = await fetch(`http://${BACKEND_HOST}/api/v1/correct`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: phrase }),
+    })
+    if (correctRes.ok) {
+      const data = (await correctRes.json()) as { corrected?: string }
+      if (data.corrected) {
+        correctedText = data.corrected
+      }
+    } else {
+      console.warn(`Correction endpoint returned HTTP ${correctRes.status}`)
+    }
+  } catch (error) {
+    console.warn('Failed to contact correction endpoint, using raw phrase:', error)
+  }
+
+  if (typeof tabId === 'number') {
+    chrome.tabs
+      .sendMessage(tabId, {
+        type: 'PHRASE_SPOKEN',
+        payload: { original: phrase, corrected: correctedText },
+      })
+      .catch(() => undefined)
+  }
+
+  if (ttsEnabled) {
+    try {
+      const synthRes = await fetch(`http://${BACKEND_HOST}/api/v1/synthesize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: correctedText, voice, speed }),
+      })
+      if (synthRes.ok) {
+        const synthData = (await synthRes.json()) as { audio_base64?: string }
+        if (synthData.audio_base64) {
+          await playTtsAudio(synthData.audio_base64)
+        }
+      } else {
+        console.warn(`Synthesis endpoint returned HTTP ${synthRes.status}`)
+      }
+    } catch (error) {
+      console.warn('Failed to synthesize speech audio:', error)
+    }
+  }
+
+  return { status: 'spoken', original: phrase, corrected: correctedText }
+}
+
 // ─── Message Handler ─────────────────────────────────────────────────────────
 
 type IncomingMessage = {
@@ -233,38 +315,43 @@ chrome.runtime.onMessage.addListener(
         return false
 
       case 'PLAY_TTS_AUDIO':
-        createOffscreenDocument()
-          .then(async () => {
-            // Retry sending to offscreen document up to 10 times with small delays
-            // to allow offscreen DOM script to load and register message listeners.
-            let lastError: Error | null = null
-            for (let attempt = 0; attempt < 10; attempt++) {
-              try {
-                const response = await chrome.runtime.sendMessage({
-                  type: 'PLAY_AUDIO_SRC',
-                  payload,
-                })
-                if (response) {
-                  sendResponse(response as Record<string, string>)
-                  return
-                }
-              } catch (err: unknown) {
-                lastError = err instanceof Error ? err : new Error(String(err))
-              }
-              await new Promise((resolve) => setTimeout(resolve, 80))
-            }
-            sendResponse({
-              status: 'playback_failed',
-              error: lastError ? lastError.message : 'No response from offscreen document.',
+        if (typeof payload?.audioBase64 === 'string' && payload.audioBase64.length > 0) {
+          playTtsAudio(payload.audioBase64)
+            .then((result) => sendResponse(result))
+            .catch((error: unknown) => {
+              sendResponse({
+                status: 'playback_failed',
+                error: error instanceof Error ? error.message : 'Could not start offscreen playback.',
+              })
             })
-          })
+        } else {
+          sendResponse({ status: 'playback_failed', error: 'Missing or empty audioBase64 payload.' })
+        }
+        return true
+
+      case 'SPEAK_PHRASE': {
+        const phrase = typeof payload?.phrase === 'string' ? payload.phrase : ''
+        if (!phrase.trim()) {
+          sendResponse({ status: 'empty_phrase', original: '', corrected: '' })
+          return false
+        }
+        const voice = typeof payload?.voice === 'string' ? payload.voice : undefined
+        const speed = typeof payload?.speed === 'number' ? payload.speed : undefined
+        const ttsEnabled = payload?.tts_enabled !== false
+        const tabId = sender.tab?.id
+
+        handleSpeakPhrase(phrase, { voice, speed, ttsEnabled, tabId })
+          .then((result) => sendResponse(result))
           .catch((error: unknown) => {
             sendResponse({
-              status: 'playback_failed',
-              error: error instanceof Error ? error.message : 'Could not start offscreen playback.',
+              status: 'speech_failed',
+              original: phrase,
+              corrected: phrase,
+              error: error instanceof Error ? error.message : String(error),
             })
           })
         return true
+      }
 
       case 'PLAY_AUDIO_SRC':
         // This is an internal message for the offscreen document. The service

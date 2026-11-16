@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs'
+import { copyFileSync, mkdirSync } from 'fs'
 import { join, resolve } from 'path'
 
 const copyMediaPipeWasm = {
@@ -10,36 +10,12 @@ const copyMediaPipeWasm = {
     const sourceDir = resolve(__dirname, 'node_modules/@mediapipe/tasks-vision/wasm')
     const outputDir = resolve(__dirname, 'dist/mediapipe/wasm')
     mkdirSync(outputDir, { recursive: true })
-    for (const file of readdirSync(sourceDir)) {
-      if (file === 'vision_wasm_internal.wasm') {
-        copyFileSync(join(sourceDir, file), join(outputDir, file))
-      } else if (file === 'vision_wasm_internal.js') {
-        let code = readFileSync(join(sourceDir, file), 'utf-8')
-        code = code.replace(
-          'var ModuleFactory = (() => {',
-          'var ModuleFactory = (typeof self !== "undefined" ? self : typeof globalThis !== "undefined" ? globalThis : this).ModuleFactory = (() => {'
-        )
-        if (!code.includes('self.ModuleFactory = ModuleFactory')) {
-          code += '\nif (typeof ModuleFactory !== "undefined") { try { self.ModuleFactory = ModuleFactory; globalThis.ModuleFactory = ModuleFactory; window.ModuleFactory = ModuleFactory; } catch(e) {} }\n'
-        }
-        writeFileSync(join(outputDir, file), code, 'utf-8')
-      }
-    }
-
-    // Fix MediaPipe's script injection in Chrome Extension isolated world:
-    // In content scripts, document.createElement('script') appends into page DOM,
-    // so self.ModuleFactory inside the isolated world is never populated.
-    // By fetching the script and evaluating it directly in the isolated context,
-    // self.ModuleFactory is guaranteed to exist.
-    const contentJsPath = resolve(__dirname, 'dist/content.js')
-    if (readFileSync(contentJsPath, 'utf-8').includes('!self.ModuleFactory')) {
-      let contentJs = readFileSync(contentJsPath, 'utf-8')
-      contentJs = contentJs.replace(
-        'if(typeof importScripts!=`function`){let t=document.createElement(`script`);return t.src=e.toString(),t.crossOrigin=`anonymous`,new Promise((e,n)=>{t.addEventListener(`load`,()=>{e()},!1),t.addEventListener(`error`,e=>{n(e)},!1),document.body.appendChild(t)})}',
-        'if(typeof importScripts!=`function`){const code=await(await fetch(e.toString())).text();(new Function(code))();return}'
-      )
-      writeFileSync(contentJsPath, contentJs, 'utf-8')
-    }
+    // The ESM glue is bundled into content.js. Copy only its matching WASM binary;
+    // the classic-script loader relies on page script injection and is not used.
+    copyFileSync(
+      join(sourceDir, 'vision_wasm_module_internal.wasm'),
+      join(outputDir, 'vision_wasm_module_internal.wasm')
+    )
   },
 }
 

@@ -37,13 +37,12 @@ class TTSService:
         client = self.client
         if not client:
             print("Google TTS not configured. Returning mock audio base64 payload.")
-            # A tiny 1-second silent MP3 base64 so extension playback doesn't throw errors during local setup
-            mock_mp3_base64 = (
-                "SUQzBAAAAAAAI1RTU0UAAAAPAAADTGFtZTMuMTAwZXJyb3IAAAAAAAAAAAAAAA"
-                "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-                "//uQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            # A valid 0.1-second 16kHz mono silent WAV base64 payload so browser AudioContext decodes cleanly
+            mock_wav_base64 = (
+                "UklGRqQMAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YYAMAAAAAAAA"
+                + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" * 48
             )
-            return mock_mp3_base64, "mp3"
+            return mock_wav_base64, "wav"
 
         try:
             synthesis_input = texttospeech.SynthesisInput(text=text)

@@ -18,11 +18,13 @@ export class MeetDOMAdapter {
    * Detects whether the user is actively inside a Google Meet call.
    */
   public isInsideCall(): boolean {
-    // Buttons with aria-label containing "Leave call" or "Hang up" indicates a live session
+    const isMeetingRoomUrl = /^\/[a-z]{3}-[a-z]{4}-[a-z]{3}/i.test(window.location.pathname)
     const leaveButton = document.querySelector(
-      '[aria-label*="Leave call"], [aria-label*="End call"], [data-is-muted]'
+      '[aria-label*="Leave" i], [aria-label*="End call" i], [aria-label*="Hang up" i], [data-is-muted], button[jsname="CQylAd"]'
     )
-    return !!leaveButton
+    const hasMeetingVideos = isMeetingRoomUrl && document.querySelectorAll('video').length > 0
+    const inCall = !!leaveButton || hasMeetingVideos
+    return inCall
   }
 
   /**

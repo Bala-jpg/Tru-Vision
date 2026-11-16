@@ -40,10 +40,19 @@ async def websocket_sign_endpoint(websocket: WebSocket):
                 sequence = landmark_history
 
             if len(sequence) >= 15:
-                label, confidence = sign_service.predict(sequence)
+                # Hand Activity Gate: require active hand landmarks in at least 50% of frames
+                # to prevent hallucinating default-bias signs (e.g. 75% "key") on empty/idle frames.
+                active_frames = sum(1 for frame in sequence if any(v != 0.0 for v in frame))
+                if active_frames < (len(sequence) * 0.5):
+                    continue
 
-                # Only broadcast prediction if it matches our confidence budget (e.g. >= 70%)
-                if confidence >= 0.70:
+                label, confidence = sign_service.predict(sequence)
+                print(
+                    f"[WS Sign] active_frames={active_frames}/{len(sequence)} -> {label} ({confidence*100:.1f}%)"
+                )
+
+                # Broadcast prediction if confidence meets threshold (e.g. >= 60%)
+                if confidence >= 0.60 and label not in ("unknown", "error", "idle"):
                     response = {
                         "type": "prediction",
                         "sign": label,
