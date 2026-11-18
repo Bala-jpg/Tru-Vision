@@ -92,6 +92,38 @@ class TransformerSignEngine(BaseSignEngine):
         self.label_map_path = Path(label_map_path)
         self.model = None
         self.label_map: dict[str, str] = {}
+        self._load_label_map()
+        self._load_weights()
+
+    def _load_label_map(self) -> None:
+        if self.label_map_path.exists():
+            try:
+                with open(self.label_map_path, "r", encoding="utf-8") as f:
+                    self.label_map = json.load(f)
+            except Exception as e:
+                print(f"[TransformerSignEngine] Failed to load label map: {e}")
+
+    def _load_weights(self) -> None:
+        if tf is None:
+            print("[TransformerSignEngine] TensorFlow is not installed.")
+            return
+
+        if self.weights_path.exists():
+            try:
+                from ml.transformer_model.model import PositionalEmbedding, TransformerBlock
+
+                self.model = tf.keras.models.load_model(
+                    str(self.weights_path),
+                    custom_objects={
+                        "PositionalEmbedding": PositionalEmbedding,
+                        "TransformerBlock": TransformerBlock,
+                    },
+                )
+                print(f"[TransformerSignEngine] Loaded 1D-CNN Transformer model weights from {self.weights_path}")
+            except Exception as e:
+                print(f"[TransformerSignEngine] Failed to load transformer weights: {e}")
+        else:
+            print(f"[TransformerSignEngine] No weights found at {self.weights_path}")
 
     @property
     def is_ready(self) -> bool:
@@ -100,8 +132,17 @@ class TransformerSignEngine(BaseSignEngine):
     def predict(self, sequence: np.ndarray) -> Tuple[str, float]:
         if not self.is_ready:
             return "unknown", 0.0
-        # Phase 2 implementation will connect trained transformer weights
-        return "unknown", 0.0
+
+        try:
+            tensor = np.expand_dims(sequence.astype(np.float32), axis=0)
+            predictions = self.model.predict(tensor, verbose=0)[0]
+            max_idx = int(np.argmax(predictions))
+            confidence = float(predictions[max_idx])
+            label = self.label_map.get(str(max_idx), "unknown")
+            return label, confidence
+        except Exception as e:
+            print(f"[TransformerSignEngine] Inference error: {e}")
+            return "error", 0.0
 
 
 class MockSignEngine(BaseSignEngine):

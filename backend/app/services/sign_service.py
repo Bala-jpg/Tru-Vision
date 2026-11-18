@@ -35,17 +35,19 @@ class SignService:
         self.label_map = getattr(self.engine, "label_map", {})
 
     def _init_engine(self, engine_type: str) -> BaseSignEngine:
-        lstm_weights = self.weights_dir / "sign_lstm_model.h5"
         transformer_weights = self.weights_dir / "sign_transformer_model.keras"
+        transformer_labels = self.weights_dir / "transformer_label_map.json"
+        lstm_weights = self.weights_dir / "sign_lstm_model.h5"
 
-        if engine_type == "transformer":
-            transformer_engine = TransformerSignEngine(transformer_weights, self.label_map_path)
+        # Default to Transformer if weights exist or if explicitly requested
+        if engine_type == "transformer" or transformer_weights.exists():
+            transformer_engine = TransformerSignEngine(transformer_weights, transformer_labels)
             if transformer_engine.is_ready:
-                print("[SignService] Active engine: TransformerSignEngine")
+                print("[SignService] Active engine: TransformerSignEngine (1D-CNN + Transformer)")
                 return transformer_engine
             print("[SignService] Transformer weights not ready; falling back to LSTM.")
 
-        # Default / Fallback: LSTM engine
+        # Fallback: LSTM engine
         lstm_engine = LSTMSignEngine(lstm_weights, self.label_map_path)
         if lstm_engine.is_ready:
             print("[SignService] Active engine: LSTMSignEngine")
@@ -107,4 +109,7 @@ class SignService:
             return "idle", 0.0
 
         # 4. Dynamic Motion: Delegate to neural sequence engine
-        return self.engine.predict(seq_array)
+        label, conf = self.engine.predict(seq_array)
+        if label == "idle":
+            return "idle", 0.0
+        return label, conf
