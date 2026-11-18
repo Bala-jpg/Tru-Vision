@@ -105,12 +105,14 @@ def test_sign_service_motion_gate_and_pluggable_engine() -> None:
     assert label == "open hand"
     assert conf >= 0.90
 
-    # 3. Dynamic sequence delegates to engine
+    # 3. Dynamic sequence without static pose delegates to engine
     dynamic_batch = []
     for i in range(30):
-        f = np.zeros(126, dtype=np.float32)
-        f[63:] = make_hand(ext_factor=1.0).reshape(-1) + (float(i) * 0.05)
-        dynamic_batch.append(f.tolist())
+        frame = np.zeros(126, dtype=np.float32)
+        # Create non-pose dynamic features with high motion energy
+        frame[63:] = make_hand(ext_factor=0.6).reshape(-1)
+        frame[63:126] += float(i) * 0.08
+        dynamic_batch.append(frame.tolist())
 
     label, conf = service.predict(dynamic_batch)
     assert label in ("wave", "greeting")

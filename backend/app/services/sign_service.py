@@ -84,27 +84,27 @@ class SignService:
 
         seq_array = np.array(seq_list, dtype=np.float32)
 
-        # 1. Active Frame Gate: at least 40% of frames must contain active hand landmarks
+        # 1. Active Frame Gate: at least 30% of frames must contain active hand landmarks
         active_ratio = MotionAnalyzer.active_frame_ratio(seq_array)
-        if active_ratio < 0.40:
+        if active_ratio < 0.30:
             return "idle", 0.0
 
-        # 2. Motion Energy Gate: measure displacement across frames
+        # 2. Check Static Pose First:
+        # Hand shape (open palm, thumbs up, etc.) is geometrically invariant to slight translation/sensor jitter.
+        active_frames = [f for f in seq_array if np.any(f != 0.0)]
+        latest_frame = active_frames[-1] if active_frames else seq_array[-1]
+        static_result = StaticPoseClassifier.classify_frame(latest_frame)
+        if static_result:
+            pose_name, pose_conf = static_result
+            return pose_name, pose_conf
+
+        # 3. Motion Energy Gate: measure displacement across frames
         motion_energy = MotionAnalyzer.compute_motion_energy(seq_array)
 
-        # Static / Held Pose threshold (~0.22 mean displacement)
-        if motion_energy < 0.22:
-            # Find the latest active frame in the window
-            active_frames = [f for f in seq_array if np.any(f != 0.0)]
-            latest_frame = active_frames[-1] if active_frames else seq_array[-1]
-
-            static_result = StaticPoseClassifier.classify_frame(latest_frame)
-            if static_result:
-                pose_name, pose_conf = static_result
-                return pose_name, pose_conf
-
-            # Low motion with no defined static pose is natural rest / idle
+        # If motion is below dynamic threshold (~0.45) and no static pose matched,
+        # the hand is either stationary or resting (suppresses Bi-LSTM hallucinations).
+        if motion_energy < 0.45:
             return "idle", 0.0
 
-        # 3. Dynamic Motion: Delegate to neural sequence engine
+        # 4. Dynamic Motion: Delegate to neural sequence engine
         return self.engine.predict(seq_array)

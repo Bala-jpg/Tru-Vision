@@ -67,8 +67,10 @@ class StaticPoseClassifier:
             return None
 
         # Wrist is at [0]
-        # In TruVision normalized format, wrist is at (0, 0, 0) and coords are scaled by max radius.
+        # In TruVision normalized format, wrist is at (0, 0, 0) and coords are scaled by max radius (<= 1.0).
         wrist = hand_points[0]
+        if float(np.linalg.norm(wrist)) > 0.05:
+            return None
 
         # Finger tips
         tip_indices = [4, 8, 12, 16, 20]
@@ -76,20 +78,26 @@ class StaticPoseClassifier:
         pip_indices = [2, 6, 10, 14, 18]
 
         # Distances from wrist to tips
-        d_tips = np.linalg.norm(hand_points[tip_indices] - wrist, axis=1)
+        d_tips = np.linalg.norm(hand_points[tip_indices], axis=1)
         # Distances from wrist to joints
-        d_pips = np.linalg.norm(hand_points[pip_indices] - wrist, axis=1)
+        d_pips = np.linalg.norm(hand_points[pip_indices], axis=1)
+
+        # Ensure valid normalized hand structure: distances must be <= 1.05 and fingers must not be collapsed
+        if np.any(d_tips > 1.05) or np.any(d_pips > 1.05):
+            return None
+        if float(np.mean(d_pips[1:])) < 0.25 or float(np.mean(d_tips[1:])) < 0.20:
+            return None
 
         # Check finger extensions
-        # Index, Middle, Ring, Pinky extended if tip distance is significantly greater than PIP
-        index_ext = d_tips[1] > (d_pips[1] + 0.10) and d_tips[1] > 0.65
-        middle_ext = d_tips[2] > (d_pips[2] + 0.10) and d_tips[2] > 0.65
-        ring_ext = d_tips[3] > (d_pips[3] + 0.10) and d_tips[3] > 0.60
-        pinky_ext = d_tips[4] > (d_pips[4] + 0.10) and d_tips[4] > 0.55
+        # Index, Middle, Ring, Pinky extended if tip distance is greater than PIP and outer reach
+        index_ext = d_tips[1] > (d_pips[1] + 0.05) and d_tips[1] > 0.58
+        middle_ext = d_tips[2] > (d_pips[2] + 0.05) and d_tips[2] > 0.58
+        ring_ext = d_tips[3] > (d_pips[3] + 0.05) and d_tips[3] > 0.52
+        pinky_ext = d_tips[4] > (d_pips[4] + 0.05) and d_tips[4] > 0.48
 
         # Thumb extension: tip distance from index MCP (5)
         d_thumb_index = float(np.linalg.norm(hand_points[4] - hand_points[5]))
-        thumb_ext = d_tips[0] > 0.60 and d_thumb_index > 0.35
+        thumb_ext = d_tips[0] > 0.48 and d_thumb_index > 0.28
 
         # 1. Open Hand / Palm / Stop / Hand Raised
         # All 4 fingers clearly extended, thumb relaxed or extended
@@ -97,19 +105,18 @@ class StaticPoseClassifier:
             conf = 0.95 if thumb_ext else 0.90
             return "open hand", conf
 
-        # 2. Fist
-        # All 4 fingers curled inward (tip distance <= PIP distance or < 0.50)
-        index_curled = d_tips[1] < (d_pips[1] + 0.05) or d_tips[1] < 0.50
-        middle_curled = d_tips[2] < (d_pips[2] + 0.05) or d_tips[2] < 0.50
-        ring_curled = d_tips[3] < (d_pips[3] + 0.05) or d_tips[3] < 0.50
-        pinky_curled = d_tips[4] < (d_pips[4] + 0.05) or d_tips[4] < 0.50
+        # 2. Fist / Thumbs Up
+        # All 4 fingers curled into the palm (distances between 0.20 and PIP distance)
+        index_curled = 0.20 < d_tips[1] < (d_pips[1] + 0.05)
+        middle_curled = 0.20 < d_tips[2] < (d_pips[2] + 0.05)
+        ring_curled = 0.20 < d_tips[3] < (d_pips[3] + 0.05)
+        pinky_curled = 0.15 < d_tips[4] < (d_pips[4] + 0.05)
 
         if index_curled and middle_curled and ring_curled and pinky_curled:
             # Check thumb for Thumbs Up vs pure Fist
             # In image/webcam space, -Y is UP (top of screen).
-            # If thumb tip Y is well above wrist (-y) while fingers are curled:
             thumb_y_rel = hand_points[4, 1] - wrist[1]
-            if thumb_ext and thumb_y_rel < -0.30:
+            if thumb_ext and thumb_y_rel < -0.20:
                 return "thumbs up", 0.92
             return "fist", 0.88
 
@@ -138,12 +145,12 @@ class StaticPoseClassifier:
         rh_norm = float(np.linalg.norm(rh))
         lh_norm = float(np.linalg.norm(lh))
 
-        if rh_norm > 0.2:
+        if rh_norm > 0.5:
             rh_res = cls.classify_hand(rh)
             if rh_res:
                 return rh_res
 
-        if lh_norm > 0.2:
+        if lh_norm > 0.5:
             lh_res = cls.classify_hand(lh)
             if lh_res:
                 return lh_res

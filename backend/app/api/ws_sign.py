@@ -1,7 +1,9 @@
 import json
+import numpy as np
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from app.services.gesture_analyzer import MotionAnalyzer
 from app.services.sign_service import SignService
 
 router = APIRouter()
@@ -47,8 +49,10 @@ async def websocket_sign_endpoint(websocket: WebSocket):
                     continue
 
                 label, confidence = sign_service.predict(sequence)
+                seq_np = np.array(sequence, dtype=np.float32)
+                energy = MotionAnalyzer.compute_motion_energy(seq_np)
                 print(
-                    f"[WS Sign] active_frames={active_frames}/{len(sequence)} -> {label} ({confidence*100:.1f}%)"
+                    f"[WS Sign] active={active_frames}/{len(sequence)} energy={energy:.2f} -> {label} ({confidence*100:.1f}%)"
                 )
 
                 # Broadcast prediction if confidence meets threshold (e.g. >= 60%)
