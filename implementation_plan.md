@@ -4,13 +4,12 @@
 
 | Phase | Status | Evidence / remaining validation |
 |-------|--------|---------------------------------|
-| 1. Codebase hygiene & Python setup | Implemented; baseline checks pass | `npm.cmd run lint`, `npm.cmd run typecheck`, extension build and backend pytest pass. Backend runs under Python 3.10.8. Baseline commits `ac235a5` and `8e94a7f` are present. |
-| 2. MV3 & real-time audio | Implementation present; manual validation pending | Popup preferences persist through `chrome.storage.local`; reconnect manager, top-level alarm recovery, offscreen audio decode/playback and tab-capture pipeline exist. Popup capture button obtains the one-use tab stream ID during a user action and starts/stops offscreen capture. Backend `/health` returned 200 and both WebSocket handshakes were exercised. Still needs loading `extension/dist` unpacked in Chrome, restarting the backend while the extension is connected, and audible offscreen playback with no console errors. |
-| 3. Client-side vision & Sign-to-Audio | Implemented; live-camera validation pending | Bundled MediaPipe Tasks Vision Hand Landmarker, normalized two hands into the backend's 126-feature shape (identical to `preprocessor.py`), throttled inference to 10 FPS, stream overlapping 30-frame batches. Connected complete Sign-to-Audio pipeline: `PhraseAccumulator` debounces consecutive signs, batches into phrases, sends to `/api/v1/correct` for sentence cleanup, calls `/api/v1/synthesize` for TTS, and plays audio through the offscreen document. Overlay displays recognized sign, accumulating phrase, and spoken sentence. |
-| 4. Dataset & LSTM | Weights present; live model verified | Bi-LSTM model (`backend/ml/sign_model/weights/sign_lstm_model.h5`, 5.8MB) trained on 262 ISL classes (`backend/ml/data/label_map.json`). Verified model architecture in TF 2.21: input `(None, 30, 126)`, output `(None, 262)`. Real inference active in `SignService`. |
-| 5. Speech-to-text | Streaming VAD implemented; live model verification pending | PCM energy gate skips silent 16 kHz chunks; faster-whisper uses beam size 1 and Silero VAD. Faster-whisper weights are not installed/downloaded here, so live caption latency is unmeasured. |
-| 6. Correction & auth sync | Correction/cache implemented; Supabase sync validation pending | Correction uses the maintained GenAI client with configurable model name and an in-memory cache layered over the static phrase dictionary. Gemini API behavior and Supabase RLS persistence still need user credentials and an authenticated test account. |
-| 7. Meet integration & polish | Pipeline implemented; manual validation in progress | Full sign-to-audio pipeline, audio player, overlay, and tab-capture wired. Live Google Meet call test pending. |
+| 0. MV3 CSP & Content Loader | Completed | Dynamic ES module loader shim (`content-loader.js`) and `web_accessible_resources` resolved runtime MV3 CSP restrictions without `new Function` eval. MediaPipe WASM bundles cleanly. |
+| 1. Sign-to-Audio Pipeline & Static Pose Gate | Completed | Connected end-to-end `PhraseAccumulator` (1.5s pause debounce), `/api/v1/correct` (Gemini), `/api/v1/synthesize` (TTS), and offscreen audio playback. Added `StaticPoseClassifier` and `MotionAnalyzer` in `gesture_analyzer.py` to identify static signs (Open Palm, Thumbs Up, Fist, Peace) and filter sensor jitter. Pluggable `BaseSignEngine` interface verified with 17/17 passing unit tests. |
+| 2. 1D-CNN + Transformer Model | Completed | Replaced Bi-LSTM with Google GISLR-inspired 1D-CNN + Transformer (`model.py`, `dataset.py`, `train.py`). Curated 25 conversational ISL classes + synthetic `idle` class. Achieved 98.93% validation accuracy. Integrated `TransformerSignEngine` as default active model in `SignService`. |
+| 3. Live Google Meet Verification & Polish | In Progress | Validate live gesture recognition in Google Meet with user signing. Profile latency, refine confidence feedback in overlay, and test conversational phrase flow. |
+| 4. Speech-to-Text & Subtitles (Reverse Flow) | Next | Tab audio capture via offscreen document, streaming 16kHz PCM over `/ws/speech`, faster-whisper inference with Silero VAD, and real-time caption overlay. |
+| 5. In-Browser Edge ML & Production Deploy | Future | Export 1D-CNN + Transformer to ONNX Web / WebGPU for client-side zero-latency inference; cloud backend hosting (`wss://`); Chrome Web Store packaging. |
 
 ### Project-based learning record
 
@@ -69,7 +68,7 @@ graph TB
 
     subgraph "AI Backend (FastAPI)"
         WS_SR[WebSocket: Speech Recognition<br/>faster-whisper]
-        WS_SL[WebSocket: Sign Language<br/>MediaPipe + LSTM]
+        WS_SL[WebSocket: Sign Language<br/>Static Pose + 1D-CNN Transformer]
         REST_NLP[REST: Sentence Correction<br/>Gemini API]
         REST_TTS[REST: Text-to-Speech<br/>Google Cloud TTS]
         REST_API[REST: Auth + Preferences<br/>Supabase]

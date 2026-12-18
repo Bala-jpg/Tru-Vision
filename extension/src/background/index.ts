@@ -6,26 +6,52 @@ const speechWsUrl = `ws://${BACKEND_HOST}/ws/speech`
 
 let signWs: WebSocketRecoveryManager<Record<string, unknown>> | null = null
 let speechWs: WebSocketRecoveryManager<Record<string, unknown>> | null = null
+let activeMeetTabId: number | null = null
 
-function initWebSockets() {
+function broadcastToActiveTab(type: string, payload: Record<string, unknown>) {
+  if (typeof activeMeetTabId === 'number') {
+    chrome.tabs.sendMessage(activeMeetTabId, { type, payload }).catch(() => {
+      // If cached tabId is stale/closed, query for the active Google Meet tab
+      chrome.tabs.query({ url: '*://meet.google.com/*' }, (tabs) => {
+        const activeTab = tabs.find((t) => t.active) || tabs[0]
+        if (activeTab?.id !== undefined) {
+          activeMeetTabId = activeTab.id
+          chrome.tabs.sendMessage(activeTab.id, { type, payload }).catch(() => undefined)
+        }
+      })
+    })
+  } else {
+    chrome.tabs.query({ url: '*://meet.google.com/*' }, (tabs) => {
+      const activeTab = tabs.find((t) => t.active) || tabs[0]
+      if (activeTab?.id !== undefined) {
+        activeMeetTabId = activeTab.id
+        chrome.tabs.sendMessage(activeTab.id, { type, payload }).catch(() => undefined)
+      }
+    })
+  }
+}
+
+function initWebSockets(tabId?: number) {
+  if (typeof tabId === 'number') {
+    activeMeetTabId = tabId
+  }
   if (!signWs) {
     signWs = new WebSocketRecoveryManager<Record<string, unknown>>(signWsUrl)
-    signWs.connect(() => {})
+    signWs.connect((prediction: Record<string, unknown>) => {
+      broadcastToActiveTab('SIGN_RECOGNIZED', prediction)
+    })
   }
   if (!speechWs) {
     speechWs = new WebSocketRecoveryManager<Record<string, unknown>>(speechWsUrl)
-    speechWs.connect(() => {})
+    speechWs.connect((transcript: Record<string, unknown>) => {
+      broadcastToActiveTab('SPEECH_TRANSCRIBED', transcript)
+    })
   }
 }
 
 function connectSessionSockets(tabId: number) {
-  initWebSockets()
-  signWs?.connect((prediction: Record<string, unknown>) => {
-    chrome.tabs.sendMessage(tabId, { type: 'SIGN_RECOGNIZED', payload: prediction })
-  })
-  speechWs?.connect((transcript: Record<string, unknown>) => {
-    chrome.tabs.sendMessage(tabId, { type: 'SPEECH_TRANSCRIBED', payload: transcript })
-  })
+  activeMeetTabId = tabId
+  initWebSockets(tabId)
 }
 
 // Register the alarm listener at module load so Chrome can wake this worker for it.
@@ -303,6 +329,10 @@ chrome.runtime.onMessage.addListener(
         return true
 
       case 'STREAM_LANDMARKS':
+        if (sender.tab?.id !== undefined) {
+          activeMeetTabId = sender.tab.id
+        }
+        initWebSockets(sender.tab?.id)
         signWs?.send(JSON.stringify({ landmarks: payload?.landmarks, timestamp: Date.now() }))
         sendResponse({ status: 'landmarks_forwarded' })
         return false

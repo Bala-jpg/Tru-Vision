@@ -90,14 +90,14 @@ class StaticPoseClassifier:
 
         # Check finger extensions
         # Index, Middle, Ring, Pinky extended if tip distance is greater than PIP and outer reach
-        index_ext = d_tips[1] > (d_pips[1] + 0.05) and d_tips[1] > 0.58
-        middle_ext = d_tips[2] > (d_pips[2] + 0.05) and d_tips[2] > 0.58
-        ring_ext = d_tips[3] > (d_pips[3] + 0.05) and d_tips[3] > 0.52
-        pinky_ext = d_tips[4] > (d_pips[4] + 0.05) and d_tips[4] > 0.48
+        index_ext = d_tips[1] > (d_pips[1] + 0.04) and d_tips[1] > 0.45
+        middle_ext = d_tips[2] > (d_pips[2] + 0.04) and d_tips[2] > 0.45
+        ring_ext = d_tips[3] > (d_pips[3] + 0.04) and d_tips[3] > 0.40
+        pinky_ext = d_tips[4] > (d_pips[4] + 0.04) and d_tips[4] > 0.35
 
         # Thumb extension: tip distance from index MCP (5)
         d_thumb_index = float(np.linalg.norm(hand_points[4] - hand_points[5]))
-        thumb_ext = d_tips[0] > 0.48 and d_thumb_index > 0.28
+        thumb_ext = d_tips[0] > 0.40 and d_thumb_index > 0.22
 
         # 1. Open Hand / Palm / Stop / Hand Raised
         # All 4 fingers clearly extended, thumb relaxed or extended
@@ -106,17 +106,17 @@ class StaticPoseClassifier:
             return "open hand", conf
 
         # 2. Fist / Thumbs Up
-        # All 4 fingers curled into the palm (distances between 0.20 and PIP distance)
-        index_curled = 0.20 < d_tips[1] < (d_pips[1] + 0.05)
-        middle_curled = 0.20 < d_tips[2] < (d_pips[2] + 0.05)
-        ring_curled = 0.20 < d_tips[3] < (d_pips[3] + 0.05)
-        pinky_curled = 0.15 < d_tips[4] < (d_pips[4] + 0.05)
+        # All 4 fingers curled into the palm (distances between 0.15 and PIP distance)
+        index_curled = 0.15 < d_tips[1] < (d_pips[1] + 0.08)
+        middle_curled = 0.15 < d_tips[2] < (d_pips[2] + 0.08)
+        ring_curled = 0.15 < d_tips[3] < (d_pips[3] + 0.08)
+        pinky_curled = 0.12 < d_tips[4] < (d_pips[4] + 0.08)
 
         if index_curled and middle_curled and ring_curled and pinky_curled:
             # Check thumb for Thumbs Up vs pure Fist
             # In image/webcam space, -Y is UP (top of screen).
             thumb_y_rel = hand_points[4, 1] - wrist[1]
-            if thumb_ext and thumb_y_rel < -0.20:
+            if thumb_ext and thumb_y_rel < -0.15:
                 return "thumbs up", 0.92
             return "fist", 0.88
 
