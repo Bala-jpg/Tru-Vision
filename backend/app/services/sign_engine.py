@@ -138,13 +138,19 @@ class TransformerSignEngine(BaseSignEngine):
     def is_ready(self) -> bool:
         return self.model is not None and bool(self.label_map)
 
+    def predict_proba(self, sequence: np.ndarray) -> np.ndarray:
+        """Return full probability vector over all classes (shape: [num_classes])."""
+        if not self.is_ready:
+            return np.zeros((max(1, len(self.label_map)),), dtype=np.float32)
+        tensor = np.expand_dims(sequence.astype(np.float32), axis=0)
+        return np.asarray(self.model.predict(tensor, verbose=0)[0], dtype=np.float32)
+
     def predict(self, sequence: np.ndarray) -> Tuple[str, float]:
         if not self.is_ready:
             return "unknown", 0.0
 
         try:
-            tensor = np.expand_dims(sequence.astype(np.float32), axis=0)
-            predictions = self.model.predict(tensor, verbose=0)[0]
+            predictions = self.predict_proba(sequence)
             max_idx = int(np.argmax(predictions))
             confidence = float(predictions[max_idx])
             label = self.label_map.get(str(max_idx), "unknown")
@@ -300,26 +306,32 @@ class NumpyTransformerSignEngine(BaseSignEngine):
 
         return self._layer_norm(out1 + ffn_out, f"{prefix}/layernorm2")
 
+    def predict_proba(self, sequence: np.ndarray) -> np.ndarray:
+        """Return full probability vector over all classes (shape: [num_classes])."""
+        if not self.is_ready:
+            return np.zeros((max(1, len(self.label_map)),), dtype=np.float32)
+        x = sequence.astype(np.float32)
+        x = self._conv1d_same_relu(
+            x, self.weights["layers/conv1d/vars/0"], self.weights["layers/conv1d/vars/1"]
+        )
+        x = self._batch_norm(x, "layers/batch_normalization")
+        x = self._conv1d_same_relu(
+            x, self.weights["layers/conv1d_1/vars/0"], self.weights["layers/conv1d_1/vars/1"]
+        )
+        x = self._batch_norm(x, "layers/batch_normalization_1")
+        x = x + self.weights["layers/positional_embedding/position_embedding/vars/0"]
+        x = self._transformer_block(x, "layers/transformer_block")
+        x = self._transformer_block(x, "layers/transformer_block_1")
+        x = np.mean(x, axis=0)
+        x = self._relu(x @ self.weights["layers/dense/vars/0"] + self.weights["layers/dense/vars/1"])
+        logits = x @ self.weights["layers/dense_1/vars/0"] + self.weights["layers/dense_1/vars/1"]
+        return self._softmax(logits, axis=-1).astype(np.float32)
+
     def predict(self, sequence: np.ndarray) -> Tuple[str, float]:
         if not self.is_ready:
             return "unknown", 0.0
         try:
-            x = sequence.astype(np.float32)
-            x = self._conv1d_same_relu(
-                x, self.weights["layers/conv1d/vars/0"], self.weights["layers/conv1d/vars/1"]
-            )
-            x = self._batch_norm(x, "layers/batch_normalization")
-            x = self._conv1d_same_relu(
-                x, self.weights["layers/conv1d_1/vars/0"], self.weights["layers/conv1d_1/vars/1"]
-            )
-            x = self._batch_norm(x, "layers/batch_normalization_1")
-            x = x + self.weights["layers/positional_embedding/position_embedding/vars/0"]
-            x = self._transformer_block(x, "layers/transformer_block")
-            x = self._transformer_block(x, "layers/transformer_block_1")
-            x = np.mean(x, axis=0)
-            x = self._relu(x @ self.weights["layers/dense/vars/0"] + self.weights["layers/dense/vars/1"])
-            logits = x @ self.weights["layers/dense_1/vars/0"] + self.weights["layers/dense_1/vars/1"]
-            probs = self._softmax(logits, axis=-1)
+            probs = self.predict_proba(sequence)
             max_idx = int(np.argmax(probs))
             confidence = float(probs[max_idx])
             label = self.label_map.get(str(max_idx), "unknown")

@@ -17,6 +17,47 @@ let captureFrameId: number | null = null
 let preferencesLoaded = false
 let webcamInitGeneration = 0
 let wsConnectionStatus = 'disconnected'
+let debugPanelOpen = false
+let recognitionMode: 'transformer_only' | 'static_only' | 'debug' | 'hybrid' = 'transformer_only'
+let isIsolatedCapturing = false
+let isolatedFrames: number[][] = []
+let captureFps = 0
+const frameTickTimes: number[] = []
+let latestDebugSnapshot: {
+  handCount: number
+  handedness: string
+  thumbSpread: string
+  activeFrames: number
+  source: string
+  resolution: string
+} = {
+  handCount: 0,
+  handedness: '—',
+  thumbSpread: '—',
+  activeFrames: 0,
+  source: '—',
+  resolution: '—',
+}
+let latestServerDebug: Record<string, unknown> | null = null
+let latestFramesRef: number[][] = []
+
+type RecordedSample = {
+  label: string
+  timestamp: number
+  feature_schema: string
+  mode: string
+  capture_fps: number
+  resolution: string
+  frame_source: string
+  handedness: string
+  landmarks: number[][]
+  prediction_source?: string
+  rejection_reason?: string | null
+  top5?: Array<{ label: string; confidence: number }>
+  static_pose?: { label: string; confidence: number } | null
+  motion_energy?: number
+}
+const recordedSamples: RecordedSample[] = []
 let preferences = {
   tts_enabled: true,
   tts_voice: 'en-IN-Wavenet-B',
@@ -68,6 +109,84 @@ function updateConnectionDot(status: string) {
     dot.style.background = getStatusDotColor(status)
     dot.title = `Backend: ${status}`
   }
+}
+
+function renderDebugStats() {
+  if (!debugPanelOpen) return
+  const statsEl = getOverlayShadow()?.getElementById('truvision-debug-stats')
+  if (!statsEl) return
+  const energy =
+    typeof latestServerDebug?.['motion_energy'] === 'number'
+      ? latestServerDebug['motion_energy'].toFixed(3)
+      : '—'
+  const latency =
+    typeof latestServerDebug?.['inference_ms'] === 'number'
+      ? `${latestServerDebug['inference_ms'].toFixed(1)}ms`
+      : '—'
+  const margin =
+    typeof latestServerDebug?.['margin'] === 'number'
+      ? `${Math.round(latestServerDebug['margin'] * 100)}%`
+      : '—'
+  const state =
+    isIsolatedCapturing
+      ? `CAPTURING (${isolatedFrames.length}f)`
+      : typeof latestServerDebug?.['state'] === 'string'
+        ? latestServerDebug['state']
+        : latestDebugSnapshot.handCount > 0
+          ? 'TRACKING'
+          : 'NO_HAND'
+  const rejectReason =
+    typeof latestServerDebug?.['rejection_reason'] === 'string'
+      ? latestServerDebug['rejection_reason']
+      : 'none'
+  const engine =
+    typeof latestServerDebug?.['engine'] === 'string' ? latestServerDebug['engine'] : '—'
+  const modelVersion =
+    typeof latestServerDebug?.['model_version'] === 'string'
+      ? latestServerDebug['model_version']
+      : 'v1-136c-cnn-transformer'
+  const schema =
+    typeof latestServerDebug?.['feature_schema'] === 'string'
+      ? latestServerDebug['feature_schema']
+      : 'v1_hand_only_126'
+  const featDim =
+    typeof latestServerDebug?.['feature_dim'] === 'number'
+      ? latestServerDebug['feature_dim']
+      : 126
+  const src =
+    typeof latestServerDebug?.['source'] === 'string' ? latestServerDebug['source'] : '—'
+  const disagreement = latestServerDebug?.['disagreement'] === true ? ' [DIFF]' : ''
+  const staticPose = latestServerDebug?.['static_pose'] as
+    | { label: string; confidence: number }
+    | null
+    | undefined
+  const staticText = staticPose
+    ? `${staticPose.label} (${Math.round(staticPose.confidence * 100)}%)`
+    : 'none'
+  const top5Raw = Array.isArray(latestServerDebug?.['top5'])
+    ? latestServerDebug['top5']
+    : Array.isArray(latestServerDebug?.['top3'])
+      ? latestServerDebug['top3']
+      : []
+  const top5 =
+    top5Raw.length > 0
+      ? (top5Raw as Array<{ label: string; confidence: number }>)
+          .map((t) => `${t.label}:${Math.round(t.confidence * 100)}%`)
+          .join(' | ')
+      : '—'
+  const lines = [
+    `State: ${state} · Mode: ${recognitionMode}`,
+    `Cam: ${latestDebugSnapshot.source} ${latestDebugSnapshot.resolution} · ${captureFps.toFixed(1)} FPS`,
+    `Hands: ${latestDebugSnapshot.handCount} (${latestDebugSnapshot.handedness})`,
+    `ThumbX-PinkyX: ${latestDebugSnapshot.thumbSpread} · Active: ${latestDebugSnapshot.activeFrames}/30`,
+    `Engine: ${engine} (${modelVersion})`,
+    `Schema: ${schema} (${featDim}d)`,
+    `Energy: ${energy} · Margin: ${margin} · Latency: ${latency}`,
+    `Source: ${src}${disagreement} · Reject: ${rejectReason}`,
+    `Static: ${staticText}`,
+    `Top-5: ${top5}`,
+  ]
+  statsEl.textContent = lines.join('\n')
 }
 
 function updateSpokenUI(sentence: string) {
@@ -148,9 +267,20 @@ function startSession() {
           width: 300px;
           backdrop-filter: blur(12px);
         ">
-          <div style="display:flex; align-items:center; gap:8px; margin-bottom:10px;">
-            <span id="truvision-status-dot" title="Backend: ${wsConnectionStatus}" style="width:8px;height:8px;background:${getStatusDotColor(wsConnectionStatus)};border-radius:50%;display:inline-block;"></span>
-            <strong style="font-size:14px; color:#64B5F6;">TruVision</strong>
+          <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span id="truvision-status-dot" title="Backend: ${wsConnectionStatus}" style="width:8px;height:8px;background:${getStatusDotColor(wsConnectionStatus)};border-radius:50%;display:inline-block;"></span>
+              <strong style="font-size:14px; color:#64B5F6;">TruVision</strong>
+            </div>
+            <button id="truvision-debug-toggle" type="button" style="
+              background: rgba(255,255,255,0.08);
+              color: #ccc;
+              border: 1px solid rgba(255,255,255,0.14);
+              border-radius: 6px;
+              font-size: 11px;
+              padding: 2px 8px;
+              cursor: pointer;
+            ">Debug</button>
           </div>
           <div id="truvision-signs-panel" style="color:#ccc; margin-bottom:4px;">
             Sign: <strong style="color:#64B5F6;">—</strong>
@@ -160,10 +290,214 @@ function startSession() {
           <div id="truvision-captions-panel" style="color:#ccc; font-style:italic;">
             Waiting for audio...
           </div>
+          <div id="truvision-debug-panel" style="
+            display: none;
+            margin-top: 10px;
+            padding-top: 10px;
+            border-top: 1px solid rgba(255,255,255,0.12);
+            font-size: 11px;
+            line-height: 1.45;
+            color: #bdbdbd;
+          ">
+            <div id="truvision-debug-stats" style="font-family:monospace; white-space:pre-line; margin-bottom:8px;">Waiting for telemetry...</div>
+            <div style="display:flex; align-items:center; gap:6px; margin-bottom:6px;">
+              <span style="color:#aaa;">Mode:</span>
+              <select id="truvision-mode-select" style="
+                flex: 1;
+                background: #222;
+                color: #fff;
+                border: 1px solid rgba(255,255,255,0.18);
+                border-radius: 5px;
+                font-size: 11px;
+                padding: 2px 4px;
+              ">
+                <option value="transformer_only" selected>transformer_only</option>
+                <option value="debug">debug (both)</option>
+                <option value="static_only">static_only</option>
+                <option value="hybrid">hybrid (legacy)</option>
+              </select>
+            </div>
+            <div style="display:flex; gap:4px; margin-bottom:6px;">
+              <button id="truvision-isolated-btn" type="button" style="
+                flex: 1;
+                background: #2e7d32;
+                color: #fff;
+                border: none;
+                border-radius: 5px;
+                font-size: 11px;
+                padding: 4px 6px;
+                cursor: pointer;
+              ">Start Cap</button>
+              <button id="truvision-reset-btn" type="button" style="
+                background: rgba(255,255,255,0.12);
+                color: #fff;
+                border: none;
+                border-radius: 5px;
+                font-size: 11px;
+                padding: 4px 8px;
+                cursor: pointer;
+              ">Reset</button>
+            </div>
+            <div style="display:flex; gap:4px; margin-bottom:6px;">
+              <input id="truvision-record-label" type="text" placeholder="Label (e.g. thankyou)" style="
+                flex: 1;
+                min-width: 0;
+                background: rgba(255,255,255,0.08);
+                border: 1px solid rgba(255,255,255,0.16);
+                border-radius: 5px;
+                color: #fff;
+                font-size: 11px;
+                padding: 3px 6px;
+              " />
+              <button id="truvision-record-btn" type="button" style="
+                background: #1e88e5;
+                color: #fff;
+                border: none;
+                border-radius: 5px;
+                font-size: 11px;
+                padding: 3px 8px;
+                cursor: pointer;
+              ">Rec</button>
+              <button id="truvision-export-btn" type="button" style="
+                background: rgba(255,255,255,0.12);
+                color: #fff;
+                border: none;
+                border-radius: 5px;
+                font-size: 11px;
+                padding: 3px 8px;
+                cursor: pointer;
+              ">Export (0)</button>
+            </div>
+          </div>
         </div>
       `
       shadow.appendChild(container)
       parent.appendChild(anchor)
+
+      const debugToggle = shadow.getElementById('truvision-debug-toggle')
+      const debugPanel = shadow.getElementById('truvision-debug-panel')
+      const modeSelect = shadow.getElementById('truvision-mode-select') as HTMLSelectElement | null
+      const isolatedBtn = shadow.getElementById('truvision-isolated-btn')
+      const resetBtn = shadow.getElementById('truvision-reset-btn')
+      const recordBtn = shadow.getElementById('truvision-record-btn')
+      const exportBtn = shadow.getElementById('truvision-export-btn')
+      const labelInput = shadow.getElementById('truvision-record-label') as HTMLInputElement | null
+
+      debugToggle?.addEventListener('click', () => {
+        debugPanelOpen = !debugPanelOpen
+        if (debugPanel) debugPanel.style.display = debugPanelOpen ? 'block' : 'none'
+        renderDebugStats()
+      })
+      modeSelect?.addEventListener('change', () => {
+        const val = modeSelect.value
+        if (
+          val === 'transformer_only' ||
+          val === 'static_only' ||
+          val === 'debug' ||
+          val === 'hybrid'
+        ) {
+          recognitionMode = val
+        }
+        renderDebugStats()
+      })
+      isolatedBtn?.addEventListener('click', () => {
+        if (!isIsolatedCapturing) {
+          isIsolatedCapturing = true
+          isolatedFrames = []
+          isolatedBtn.textContent = 'Stop & Classify'
+          isolatedBtn.style.background = '#c62828'
+          setVisionStatus(`Sign: <span style="color:#81C784;">Capturing isolated sign...</span>`)
+        } else {
+          isIsolatedCapturing = false
+          isolatedBtn.textContent = 'Start Cap'
+          isolatedBtn.style.background = '#2e7d32'
+          if (isolatedFrames.length >= 5) {
+            const payloadFrames = isolatedFrames.map((f) => [...f])
+            latestFramesRef = payloadFrames
+            void chrome.runtime
+              .sendMessage({
+                type: 'STREAM_LANDMARKS',
+                payload: {
+                  landmarks: payloadFrames,
+                  frame_count: payloadFrames.length,
+                  timestamp: Date.now(),
+                  mode: recognitionMode,
+                  debug: true,
+                  isolated_capture: true,
+                  transformer_only: recognitionMode === 'transformer_only',
+                },
+              })
+              .catch((error: unknown) => {
+                console.warn('Failed to send isolated capture:', error)
+              })
+          }
+          setVisionStatus(`Sign: <span style="color:#90CAF9;">Processing...</span>`)
+        }
+        renderDebugStats()
+      })
+      resetBtn?.addEventListener('click', () => {
+        isIsolatedCapturing = false
+        isolatedFrames = []
+        latestFramesRef = []
+        latestServerDebug = null
+        phraseAccumulator.reset()
+        if (isolatedBtn) {
+          isolatedBtn.textContent = 'Start Cap'
+          isolatedBtn.style.background = '#2e7d32'
+        }
+        setVisionStatus(`Sign: <span style="color:#90CAF9;">Ready</span>`)
+        renderDebugStats()
+      })
+      recordBtn?.addEventListener('click', () => {
+        const label = (labelInput?.value ?? '').trim().toLowerCase()
+        const seqToSave = isolatedFrames.length >= 5 ? isolatedFrames : latestFramesRef
+        if (!label || seqToSave.length < 5) return
+        const top5Raw = latestServerDebug?.['top5'] ?? latestServerDebug?.['top3']
+        const staticRaw = latestServerDebug?.['static_pose']
+        recordedSamples.push({
+          label,
+          timestamp: Date.now(),
+          feature_schema: 'v1_hand_only_126',
+          mode: recognitionMode,
+          capture_fps: Number(captureFps.toFixed(1)),
+          resolution: latestDebugSnapshot.resolution,
+          frame_source: latestDebugSnapshot.source,
+          handedness: latestDebugSnapshot.handedness,
+          landmarks: seqToSave.map((f) => [...f]),
+          prediction_source:
+            typeof latestServerDebug?.['source'] === 'string'
+              ? latestServerDebug['source']
+              : undefined,
+          rejection_reason:
+            typeof latestServerDebug?.['rejection_reason'] === 'string'
+              ? latestServerDebug['rejection_reason']
+              : null,
+          top5: Array.isArray(top5Raw)
+            ? (top5Raw as Array<{ label: string; confidence: number }>)
+            : undefined,
+          static_pose:
+            staticRaw && typeof staticRaw === 'object'
+              ? (staticRaw as { label: string; confidence: number })
+              : null,
+          motion_energy:
+            typeof latestServerDebug?.['motion_energy'] === 'number'
+              ? latestServerDebug['motion_energy']
+              : undefined,
+        })
+        if (exportBtn) exportBtn.textContent = `Export (${recordedSamples.length})`
+      })
+      exportBtn?.addEventListener('click', () => {
+        if (recordedSamples.length === 0) return
+        const blob = new Blob([JSON.stringify(recordedSamples, null, 2)], {
+          type: 'application/json',
+        })
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = `truvision_recorded_sequences_${Date.now()}.json`
+        a.click()
+        URL.revokeObjectURL(url)
+      })
     }
   }
 
@@ -255,7 +589,7 @@ async function startWebcamCapture() {
       minTrackingConfidence: 0.4,
     })
     console.log('[TruVision] MediaPipe HandLandmarker ready. Tracking hands...')
-    setVisionStatus(`Sign: <span style="color:#90CAF9;">Ready (show hand)</span>`)
+    setVisionStatus(`Sign: <span style="color:#90CAF9;">Ready</span>`)
     if (generation !== webcamInitGeneration || !preferences.sign_detection_enabled) {
       handLandmarker.close()
       handLandmarker = null
@@ -364,35 +698,72 @@ async function startWebcamCapture() {
             frames.length = 0
           }
           phraseAccumulator.finalizePhrase()
-          const srcLabel = usingMeetVideo ? 'meet' : 'cam'
-          setVisionStatus(
-            `Sign: <span style="color:#90CAF9;">Ready (show hand · ${srcLabel} ${w}x${h})</span>`
-          )
+          setVisionStatus(`Sign: <span style="color:#90CAF9;">Ready</span>`)
         }
       } else {
         consecutiveNoHandFrames = 0
         const signsPanel = getOverlayShadow()?.getElementById('truvision-signs-panel')
         const currentText = signsPanel?.textContent ?? ''
         if (!currentText.includes('%')) {
-          setVisionStatus(
-            `Sign: <span style="color:#FFB74D;">Tracking ${hands.length} hand${hands.length > 1 ? 's' : ''} (${frames.length}/30)...</span>`
-          )
+          setVisionStatus(`Sign: <span style="color:#FFB74D;">Tracking hand...</span>`)
         }
       }
 
-      frames.push(normalizeHandLandmarks(hands))
+      const normFrame = normalizeHandLandmarks(hands)
+      frameTickTimes.push(now)
+      if (frameTickTimes.length > 15) frameTickTimes.shift()
+      if (frameTickTimes.length >= 2) {
+        const span = frameTickTimes[frameTickTimes.length - 1] - frameTickTimes[0]
+        if (span > 0) captureFps = ((frameTickTimes.length - 1) * 1000) / span
+      }
+
+      if (isIsolatedCapturing) {
+        isolatedFrames.push(normFrame)
+      }
+      frames.push(normFrame)
       if (frames.length > 30) frames.shift()
       framesSinceSend += 1
+      if (!isIsolatedCapturing) {
+        latestFramesRef = frames
+      }
 
-      // Hand Activity Gate: require at least 15 frames in the 30-frame window to contain active hands
-      if (frames.length === 30 && framesSinceSend >= 5) {
+      const activeHandFrames = frames.filter((frame) => frame.some((v) => v !== 0)).length
+      const handednessSummary =
+        hands.length > 0
+          ? hands.map((h) => `${h.side}->${h.side === 'Left' ? 'RH' : 'LH'}`).join(',')
+          : '—'
+      const spreadSummary =
+        hands.length > 0
+          ? hands
+              .map((h) => `${(h.points[4].x - h.points[17].x).toFixed(2)}`)
+              .join(',')
+          : '—'
+      latestDebugSnapshot = {
+        handCount: hands.length,
+        handedness: handednessSummary,
+        thumbSpread: spreadSummary,
+        activeFrames: activeHandFrames,
+        source: usingMeetVideo ? 'meet' : 'cam',
+        resolution: `${w}x${h}`,
+      }
+      renderDebugStats()
+
+      // Hand Activity Gate: skip continuous streaming during manual isolated capture
+      if (!isIsolatedCapturing && frames.length === 30 && framesSinceSend >= 5) {
         framesSinceSend = 0
-        const activeHandFrames = frames.filter((frame) => frame.some((v) => v !== 0)).length
         if (activeHandFrames >= 15) {
           void chrome.runtime
             .sendMessage({
               type: 'STREAM_LANDMARKS',
-              payload: { landmarks: frames, frame_count: frames.length, timestamp: Date.now() },
+              payload: {
+                landmarks: frames,
+                frame_count: frames.length,
+                timestamp: Date.now(),
+                mode: recognitionMode,
+                debug: debugPanelOpen || recognitionMode === 'debug',
+                isolated_capture: false,
+                transformer_only: recognitionMode === 'transformer_only',
+              },
             })
             .catch((error: unknown) => {
               console.warn('Failed to forward MediaPipe landmarks:', error)
@@ -439,8 +810,17 @@ chrome.runtime.onMessage.addListener(
 
     const shadow = anchor.shadowRoot
 
-    if (type === 'SIGN_RECOGNIZED') {
+    if (type === 'SIGN_DEBUG') {
+      latestServerDebug = payload
+      const state = typeof payload.state === 'string' ? payload.state : ''
+      if (state === 'UNKNOWN' && !isIsolatedCapturing) {
+        setVisionStatus(`Sign: <span style="color:#9e9e9e;">Unknown (rejected)</span>`)
+      }
+      renderDebugStats()
+    } else if (type === 'SIGN_RECOGNIZED') {
       if (!preferences.sign_detection_enabled) return
+      const state = typeof payload.state === 'string' ? payload.state : 'RECOGNIZED'
+      if (state !== 'RECOGNIZED') return
       const sign = typeof payload.sign === 'string' ? payload.sign : ''
       const confidence = typeof payload.confidence === 'number' ? payload.confidence : 0
       console.log(`[TruVision] Sign recognized: ${sign} (${Math.round(confidence * 100)}%)`)

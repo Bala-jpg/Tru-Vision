@@ -18,7 +18,10 @@ export function normalizeHandLandmarks(
       ),
       1e-6
     )
-    const offset = side === 'Left' ? 0 : 63
+    // MediaPipe HandLandmarker assumes a mirrored selfie image when labeling
+    // handedness; raw getUserMedia/Meet video buffers are un-mirrored, so
+    // 'Left' corresponds to the signer's right hand (slot 63..125) and vice versa.
+    const offset = side === 'Left' ? 63 : 0
 
     points.forEach((point, index) => {
       features[offset + index * 3] = (point.x - wrist.x) / scale

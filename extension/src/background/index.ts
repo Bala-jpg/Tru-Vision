@@ -39,7 +39,8 @@ function initWebSockets(tabId?: number) {
     signWs = new WebSocketRecoveryManager<Record<string, unknown>>(signWsUrl)
   }
   signWs.ensureConnected((prediction: Record<string, unknown>) => {
-    broadcastToActiveTab('SIGN_RECOGNIZED', prediction)
+    const msgType = prediction['type'] === 'debug' ? 'SIGN_DEBUG' : 'SIGN_RECOGNIZED'
+    broadcastToActiveTab(msgType, prediction)
   })
   if (!speechWs) {
     speechWs = new WebSocketRecoveryManager<Record<string, unknown>>(speechWsUrl)
@@ -333,7 +334,16 @@ chrome.runtime.onMessage.addListener(
           activeMeetTabId = sender.tab.id
         }
         initWebSockets(sender.tab?.id)
-        signWs?.send(JSON.stringify({ landmarks: payload?.landmarks, timestamp: Date.now() }))
+        signWs?.send(
+          JSON.stringify({
+            landmarks: payload?.landmarks,
+            timestamp: Date.now(),
+            mode: typeof payload?.mode === 'string' ? payload.mode : 'transformer_only',
+            debug: Boolean(payload?.debug),
+            isolated_capture: Boolean(payload?.isolated_capture),
+            transformer_only: Boolean(payload?.transformer_only),
+          })
+        )
         sendResponse({ status: 'landmarks_forwarded' })
         return false
 

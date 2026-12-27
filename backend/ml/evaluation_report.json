@@ -1,0 +1,1010 @@
+{
+  "hybrid": {
+    "total": 675,
+    "top1_acc": 0.9925925925925926,
+    "top3_acc": 0.9985185185185185,
+    "source_counts": {
+      "transformer": 675
+    },
+    "mean_latency_ms": 6.3066637043461755,
+    "p95_latency_ms": 9.91471994202584,
+    "worst_classes": [
+      [
+        0.8,
+        "bird",
+        4,
+        5,
+        [
+          [
+            "bird",
+            4
+          ],
+          [
+            "biglarge",
+            1
+          ]
+        ]
+      ],
+      [
+        0.8,
+        "blue",
+        4,
+        5,
+        [
+          [
+            "blue",
+            4
+          ],
+          [
+            "office",
+            1
+          ]
+        ]
+      ],
+      [
+        0.8,
+        "boat",
+        4,
+        5,
+        [
+          [
+            "boat",
+            4
+          ],
+          [
+            "bicycle",
+            1
+          ]
+        ]
+      ],
+      [
+        0.8,
+        "train",
+        4,
+        5,
+        [
+          [
+            "train",
+            4
+          ],
+          [
+            "goodnight",
+            1
+          ]
+        ]
+      ],
+      [
+        0.8,
+        "trainticket",
+        4,
+        5,
+        [
+          [
+            "trainticket",
+            4
+          ],
+          [
+            "bus",
+            1
+          ]
+        ]
+      ]
+    ],
+    "confusion_matrix": {
+      "adult": {
+        "adult": 5
+      },
+      "alright": {
+        "alright": 5
+      },
+      "animal": {
+        "animal": 5
+      },
+      "attack": {
+        "attack": 5
+      },
+      "baby": {
+        "baby": 5
+      },
+      "bad": {
+        "bad": 5
+      },
+      "ball": {
+        "ball": 5
+      },
+      "bank": {
+        "bank": 5
+      },
+      "bicycle": {
+        "bicycle": 5
+      },
+      "biglarge": {
+        "biglarge": 5
+      },
+      "bird": {
+        "biglarge": 1,
+        "bird": 4
+      },
+      "black": {
+        "black": 5
+      },
+      "blue": {
+        "office": 1,
+        "blue": 4
+      },
+      "boat": {
+        "boat": 4,
+        "bicycle": 1
+      },
+      "boy": {
+        "boy": 5
+      },
+      "brother": {
+        "brother": 5
+      },
+      "brown": {
+        "brown": 5
+      },
+      "bus": {
+        "bus": 5
+      },
+      "car": {
+        "car": 5
+      },
+      "cat": {
+        "cat": 5
+      },
+      "child": {
+        "child": 5
+      },
+      "city": {
+        "city": 5
+      },
+      "clothing": {
+        "clothing": 5
+      },
+      "cold": {
+        "cold": 5
+      },
+      "colour": {
+        "colour": 5
+      },
+      "cool": {
+        "cool": 5
+      },
+      "court": {
+        "court": 5
+      },
+      "cow": {
+        "cow": 5
+      },
+      "crowd": {
+        "crowd": 5
+      },
+      "daughter": {
+        "daughter": 5
+      },
+      "dog": {
+        "dog": 5
+      },
+      "dress": {
+        "dress": 5
+      },
+      "dry": {
+        "dry": 5
+      },
+      "fall": {
+        "fall": 5
+      },
+      "family": {
+        "family": 5
+      },
+      "fan": {
+        "fan": 5
+      },
+      "fast": {
+        "fast": 5
+      },
+      "father": {
+        "father": 5
+      },
+      "fish": {
+        "fish": 5
+      },
+      "friend": {
+        "friend": 5
+      },
+      "girl": {
+        "girl": 5
+      },
+      "good": {
+        "good": 5
+      },
+      "goodafternoon": {
+        "goodafternoon": 5
+      },
+      "goodevening": {
+        "goodevening": 5
+      },
+      "goodmorning": {
+        "goodmorning": 5
+      },
+      "goodnight": {
+        "goodnight": 5
+      },
+      "grandfather": {
+        "grandfather": 5
+      },
+      "grandmother": {
+        "grandmother": 5
+      },
+      "green": {
+        "green": 5
+      },
+      "grey": {
+        "grey": 5
+      },
+      "ground": {
+        "ground": 5
+      },
+      "happy": {
+        "happy": 5
+      },
+      "hat": {
+        "hat": 5
+      },
+      "he": {
+        "he": 5
+      },
+      "healthy": {
+        "healthy": 5
+      },
+      "hello": {
+        "hello": 5
+      },
+      "horse": {
+        "horse": 5
+      },
+      "hospital": {
+        "hospital": 5
+      },
+      "hot": {
+        "hot": 5
+      },
+      "house": {
+        "house": 5
+      },
+      "howareyou": {
+        "howareyou": 5
+      },
+      "husband": {
+        "husband": 5
+      },
+      "i": {
+        "i": 5
+      },
+      "india": {
+        "india": 5
+      },
+      "it": {
+        "it": 5
+      },
+      "king": {
+        "king": 5
+      },
+      "library": {
+        "library": 5
+      },
+      "location": {
+        "location": 5
+      },
+      "long": {
+        "long": 5
+      },
+      "loud": {
+        "loud": 5
+      },
+      "man": {
+        "man": 5
+      },
+      "market": {
+        "market": 5
+      },
+      "mother": {
+        "mother": 5
+      },
+      "mouse": {
+        "mouse": 5
+      },
+      "narrow": {
+        "narrow": 5
+      },
+      "neighbour": {
+        "neighbour": 5
+      },
+      "new": {
+        "new": 5
+      },
+      "night": {
+        "night": 5
+      },
+      "office": {
+        "office": 5
+      },
+      "old": {
+        "old": 5
+      },
+      "orange": {
+        "orange": 5
+      },
+      "paint": {
+        "paint": 5
+      },
+      "pant": {
+        "pant": 5
+      },
+      "parent": {
+        "parent": 5
+      },
+      "park": {
+        "park": 5
+      },
+      "pink": {
+        "pink": 5
+      },
+      "plane": {
+        "plane": 5
+      },
+      "player": {
+        "player": 5
+      },
+      "pleased": {
+        "pleased": 5
+      },
+      "pocket": {
+        "pocket": 5
+      },
+      "president": {
+        "president": 5
+      },
+      "priest": {
+        "priest": 5
+      },
+      "queen": {
+        "queen": 5
+      },
+      "quiet": {
+        "quiet": 5
+      },
+      "red": {
+        "red": 5
+      },
+      "restaurant": {
+        "restaurant": 5
+      },
+      "school": {
+        "school": 5
+      },
+      "second": {
+        "second": 5
+      },
+      "she": {
+        "she": 5
+      },
+      "shirt": {
+        "shirt": 5
+      },
+      "shoes": {
+        "shoes": 5
+      },
+      "short": {
+        "short": 5
+      },
+      "sick": {
+        "sick": 5
+      },
+      "sister": {
+        "sister": 5
+      },
+      "skirt": {
+        "skirt": 5
+      },
+      "slow": {
+        "slow": 5
+      },
+      "smalllittle": {
+        "smalllittle": 5
+      },
+      "son": {
+        "son": 5
+      },
+      "storeorshop": {
+        "storeorshop": 5
+      },
+      "streetorroad": {
+        "streetorroad": 5
+      },
+      "suit": {
+        "suit": 5
+      },
+      "tall": {
+        "tall": 5
+      },
+      "temple": {
+        "temple": 5
+      },
+      "thankyou": {
+        "thankyou": 5
+      },
+      "they": {
+        "they": 5
+      },
+      "time": {
+        "time": 5
+      },
+      "train": {
+        "train": 4,
+        "goodnight": 1
+      },
+      "trainstation": {
+        "trainstation": 5
+      },
+      "trainticket": {
+        "trainticket": 4,
+        "bus": 1
+      },
+      "transportation": {
+        "transportation": 5
+      },
+      "truck": {
+        "truck": 5
+      },
+      "tshirt": {
+        "tshirt": 5
+      },
+      "university": {
+        "university": 5
+      },
+      "warm": {
+        "warm": 5
+      },
+      "we": {
+        "we": 5
+      },
+      "wet": {
+        "wet": 5
+      },
+      "white": {
+        "white": 5
+      },
+      "wide": {
+        "wide": 5
+      },
+      "wife": {
+        "wife": 5
+      },
+      "woman": {
+        "woman": 5
+      },
+      "year": {
+        "year": 5
+      },
+      "yellow": {
+        "yellow": 5
+      },
+      "you": {
+        "you": 5
+      },
+      "young": {
+        "young": 5
+      },
+      "youplural": {
+        "youplural": 5
+      }
+    }
+  },
+  "transformer_only": {
+    "total": 675,
+    "top1_acc": 0.9925925925925926,
+    "top3_acc": 0.9985185185185185,
+    "source_counts": {
+      "transformer": 675
+    },
+    "mean_latency_ms": 5.950043854062204,
+    "p95_latency_ms": 8.898799982853232,
+    "worst_classes": [
+      [
+        0.8,
+        "bird",
+        4,
+        5,
+        [
+          [
+            "bird",
+            4
+          ],
+          [
+            "biglarge",
+            1
+          ]
+        ]
+      ],
+      [
+        0.8,
+        "blue",
+        4,
+        5,
+        [
+          [
+            "blue",
+            4
+          ],
+          [
+            "office",
+            1
+          ]
+        ]
+      ],
+      [
+        0.8,
+        "boat",
+        4,
+        5,
+        [
+          [
+            "boat",
+            4
+          ],
+          [
+            "bicycle",
+            1
+          ]
+        ]
+      ],
+      [
+        0.8,
+        "train",
+        4,
+        5,
+        [
+          [
+            "train",
+            4
+          ],
+          [
+            "goodnight",
+            1
+          ]
+        ]
+      ],
+      [
+        0.8,
+        "trainticket",
+        4,
+        5,
+        [
+          [
+            "trainticket",
+            4
+          ],
+          [
+            "bus",
+            1
+          ]
+        ]
+      ]
+    ],
+    "confusion_matrix": {
+      "adult": {
+        "adult": 5
+      },
+      "alright": {
+        "alright": 5
+      },
+      "animal": {
+        "animal": 5
+      },
+      "attack": {
+        "attack": 5
+      },
+      "baby": {
+        "baby": 5
+      },
+      "bad": {
+        "bad": 5
+      },
+      "ball": {
+        "ball": 5
+      },
+      "bank": {
+        "bank": 5
+      },
+      "bicycle": {
+        "bicycle": 5
+      },
+      "biglarge": {
+        "biglarge": 5
+      },
+      "bird": {
+        "biglarge": 1,
+        "bird": 4
+      },
+      "black": {
+        "black": 5
+      },
+      "blue": {
+        "office": 1,
+        "blue": 4
+      },
+      "boat": {
+        "boat": 4,
+        "bicycle": 1
+      },
+      "boy": {
+        "boy": 5
+      },
+      "brother": {
+        "brother": 5
+      },
+      "brown": {
+        "brown": 5
+      },
+      "bus": {
+        "bus": 5
+      },
+      "car": {
+        "car": 5
+      },
+      "cat": {
+        "cat": 5
+      },
+      "child": {
+        "child": 5
+      },
+      "city": {
+        "city": 5
+      },
+      "clothing": {
+        "clothing": 5
+      },
+      "cold": {
+        "cold": 5
+      },
+      "colour": {
+        "colour": 5
+      },
+      "cool": {
+        "cool": 5
+      },
+      "court": {
+        "court": 5
+      },
+      "cow": {
+        "cow": 5
+      },
+      "crowd": {
+        "crowd": 5
+      },
+      "daughter": {
+        "daughter": 5
+      },
+      "dog": {
+        "dog": 5
+      },
+      "dress": {
+        "dress": 5
+      },
+      "dry": {
+        "dry": 5
+      },
+      "fall": {
+        "fall": 5
+      },
+      "family": {
+        "family": 5
+      },
+      "fan": {
+        "fan": 5
+      },
+      "fast": {
+        "fast": 5
+      },
+      "father": {
+        "father": 5
+      },
+      "fish": {
+        "fish": 5
+      },
+      "friend": {
+        "friend": 5
+      },
+      "girl": {
+        "girl": 5
+      },
+      "good": {
+        "good": 5
+      },
+      "goodafternoon": {
+        "goodafternoon": 5
+      },
+      "goodevening": {
+        "goodevening": 5
+      },
+      "goodmorning": {
+        "goodmorning": 5
+      },
+      "goodnight": {
+        "goodnight": 5
+      },
+      "grandfather": {
+        "grandfather": 5
+      },
+      "grandmother": {
+        "grandmother": 5
+      },
+      "green": {
+        "green": 5
+      },
+      "grey": {
+        "grey": 5
+      },
+      "ground": {
+        "ground": 5
+      },
+      "happy": {
+        "happy": 5
+      },
+      "hat": {
+        "hat": 5
+      },
+      "he": {
+        "he": 5
+      },
+      "healthy": {
+        "healthy": 5
+      },
+      "hello": {
+        "hello": 5
+      },
+      "horse": {
+        "horse": 5
+      },
+      "hospital": {
+        "hospital": 5
+      },
+      "hot": {
+        "hot": 5
+      },
+      "house": {
+        "house": 5
+      },
+      "howareyou": {
+        "howareyou": 5
+      },
+      "husband": {
+        "husband": 5
+      },
+      "i": {
+        "i": 5
+      },
+      "india": {
+        "india": 5
+      },
+      "it": {
+        "it": 5
+      },
+      "king": {
+        "king": 5
+      },
+      "library": {
+        "library": 5
+      },
+      "location": {
+        "location": 5
+      },
+      "long": {
+        "long": 5
+      },
+      "loud": {
+        "loud": 5
+      },
+      "man": {
+        "man": 5
+      },
+      "market": {
+        "market": 5
+      },
+      "mother": {
+        "mother": 5
+      },
+      "mouse": {
+        "mouse": 5
+      },
+      "narrow": {
+        "narrow": 5
+      },
+      "neighbour": {
+        "neighbour": 5
+      },
+      "new": {
+        "new": 5
+      },
+      "night": {
+        "night": 5
+      },
+      "office": {
+        "office": 5
+      },
+      "old": {
+        "old": 5
+      },
+      "orange": {
+        "orange": 5
+      },
+      "paint": {
+        "paint": 5
+      },
+      "pant": {
+        "pant": 5
+      },
+      "parent": {
+        "parent": 5
+      },
+      "park": {
+        "park": 5
+      },
+      "pink": {
+        "pink": 5
+      },
+      "plane": {
+        "plane": 5
+      },
+      "player": {
+        "player": 5
+      },
+      "pleased": {
+        "pleased": 5
+      },
+      "pocket": {
+        "pocket": 5
+      },
+      "president": {
+        "president": 5
+      },
+      "priest": {
+        "priest": 5
+      },
+      "queen": {
+        "queen": 5
+      },
+      "quiet": {
+        "quiet": 5
+      },
+      "red": {
+        "red": 5
+      },
+      "restaurant": {
+        "restaurant": 5
+      },
+      "school": {
+        "school": 5
+      },
+      "second": {
+        "second": 5
+      },
+      "she": {
+        "she": 5
+      },
+      "shirt": {
+        "shirt": 5
+      },
+      "shoes": {
+        "shoes": 5
+      },
+      "short": {
+        "short": 5
+      },
+      "sick": {
+        "sick": 5
+      },
+      "sister": {
+        "sister": 5
+      },
+      "skirt": {
+        "skirt": 5
+      },
+      "slow": {
+        "slow": 5
+      },
+      "smalllittle": {
+        "smalllittle": 5
+      },
+      "son": {
+        "son": 5
+      },
+      "storeorshop": {
+        "storeorshop": 5
+      },
+      "streetorroad": {
+        "streetorroad": 5
+      },
+      "suit": {
+        "suit": 5
+      },
+      "tall": {
+        "tall": 5
+      },
+      "temple": {
+        "temple": 5
+      },
+      "thankyou": {
+        "thankyou": 5
+      },
+      "they": {
+        "they": 5
+      },
+      "time": {
+        "time": 5
+      },
+      "train": {
+        "train": 4,
+        "goodnight": 1
+      },
+      "trainstation": {
+        "trainstation": 5
+      },
+      "trainticket": {
+        "trainticket": 4,
+        "bus": 1
+      },
+      "transportation": {
+        "transportation": 5
+      },
+      "truck": {
+        "truck": 5
+      },
+      "tshirt": {
+        "tshirt": 5
+      },
+      "university": {
+        "university": 5
+      },
+      "warm": {
+        "warm": 5
+      },
+      "we": {
+        "we": 5
+      },
+      "wet": {
+        "wet": 5
+      },
+      "white": {
+        "white": 5
+      },
+      "wide": {
+        "wide": 5
+      },
+      "wife": {
+        "wife": 5
+      },
+      "woman": {
+        "woman": 5
+      },
+      "year": {
+        "year": 5
+      },
+      "yellow": {
+        "yellow": 5
+      },
+      "you": {
+        "you": 5
+      },
+      "young": {
+        "young": 5
+      },
+      "youplural": {
+        "youplural": 5
+      }
+    }
+  }
+}
