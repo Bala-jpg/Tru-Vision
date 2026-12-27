@@ -33,6 +33,8 @@ VALID_MODES = ("transformer_only", "static_only", "debug", "hybrid")
 def resample_to_window(sequence: list | np.ndarray, target_len: int = 30) -> np.ndarray:
     """Training-compatible resampling matching `preprocessor.py:pad_or_sample()`.
 
+    - Strips leading all-zero frames so active signing starts at frame 0 (matching
+      `processed.npz`, where zero-padding is always trailing).
     - Sequences >= target_len: uniformly sample `target_len` indices across the full clip.
     - Sequences < target_len: zero-pad at the trailing end.
     """
@@ -40,6 +42,15 @@ def resample_to_window(sequence: list | np.ndarray, target_len: int = 30) -> np.
     if arr.ndim != 2 or arr.shape[0] == 0:
         return np.zeros((target_len, 126), dtype=np.float32)
     feat_dim = arr.shape[1]
+
+    # Align leading active frame to index 0 (trim leading empty frames only)
+    active_idx = np.where(np.any(arr != 0.0, axis=1))[0]
+    if len(active_idx) == 0:
+        return np.zeros((target_len, feat_dim), dtype=np.float32)
+    first_active = int(active_idx[0])
+    if first_active > 0:
+        arr = arr[first_active:]
+
     if arr.shape[0] >= target_len:
         indices = np.linspace(0, arr.shape[0] - 1, target_len).round().astype(int)
         return arr[indices].astype(np.float32)

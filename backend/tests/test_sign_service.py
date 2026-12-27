@@ -157,17 +157,18 @@ def test_unknown_gesture_rejection_confidence_and_margin() -> None:
 
 
 def test_resample_to_window_long_and_short_sequences() -> None:
-    short_seq = [[float(i)] * 126 for i in range(10)]
+    short_seq = [[float(i + 1)] * 126 for i in range(10)]
     padded = resample_to_window(short_seq, target_len=30)
     assert padded.shape == (30, 126)
-    assert np.all(padded[9] == 9.0)
+    assert np.all(padded[0] == 1.0)
+    assert np.all(padded[9] == 10.0)
     assert np.all(padded[10:] == 0.0)
 
-    long_seq = [[float(i)] * 126 for i in range(60)]
+    long_seq = [[float(i + 1)] * 126 for i in range(60)]
     sampled = resample_to_window(long_seq, target_len=30)
     assert sampled.shape == (30, 126)
-    assert sampled[0, 0] == 0.0
-    assert sampled[-1, 0] == 59.0
+    assert sampled[0, 0] == 1.0
+    assert sampled[-1, 0] == 60.0
 
 
 def test_mock_engine_fallback_compatibility() -> None:

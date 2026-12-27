@@ -95,3 +95,41 @@ def test_keras_vs_numpy_transformer_exact_parity() -> None:
         assert np.allclose(p_keras, p_numpy, atol=1e-5), (
             f"Max probability delta exceeded 1e-5: {float(np.max(np.abs(p_keras - p_numpy)))}"
         )
+
+
+@pytest.mark.skipif(
+    not (WEIGHTS_PATH.exists() and LABEL_MAP_PATH.exists()),
+    reason="Transformer weights missing",
+)
+def test_numpy_transformer_layer_by_layer_math() -> None:
+    """Verify core math ops match independent NumPy reference implementations."""
+    engine = NumpyTransformerSignEngine(WEIGHTS_PATH, LABEL_MAP_PATH)
+    assert engine.is_ready
+    assert len(engine.weights) == 49
+
+    # 1. Softmax shift-invariance and simplex
+    logits = np.array([1.5, -2.0, 3.2, 0.0], dtype=np.float32)
+    s1 = engine._softmax(logits)
+    s2 = engine._softmax(logits + 1000.0)
+    assert np.allclose(s1, s2, atol=1e-6)
+    assert np.isclose(float(s1.sum()), 1.0, atol=1e-6)
+
+    # 2. LayerNorm produces zero-mean unit-variance before affine transform
+    x = np.array([[1.0, 2.0, 3.0, 4.0]], dtype=np.float32)
+    orig_w = engine.weights.copy()
+    engine.weights["__test_ln/vars/0"] = np.ones(4, dtype=np.float32)
+    engine.weights["__test_ln/vars/1"] = np.zeros(4, dtype=np.float32)
+    ln = engine._layer_norm(x, "__test_ln")
+    engine.weights = orig_w
+    assert np.isclose(float(ln.mean()), 0.0, atol=1e-6)
+    assert np.isclose(float(ln.std()), 1.0, atol=1e-5)
+
+    # 3. Conv1D same padding preserves sequence length and matches manual dot product
+    inp = np.arange(5 * 2, dtype=np.float32).reshape(5, 2)
+    ker = np.ones((3, 2, 1), dtype=np.float32)
+    bias = np.zeros(1, dtype=np.float32)
+    conv_out = engine._conv1d_same_relu(inp, ker, bias)
+    assert conv_out.shape == (5, 1)
+    expected_mid = float(inp[0:3].sum())
+    assert np.isclose(float(conv_out[1, 0]), expected_mid, atol=1e-6)
+

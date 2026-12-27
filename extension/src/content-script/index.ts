@@ -4,6 +4,7 @@ import ModuleFactory from '@mediapipe/tasks-vision/vision_wasm_module_internal.j
 import type { NormalizedLandmark } from '@mediapipe/tasks-vision'
 import { normalizeHandLandmarks } from './landmarks'
 import { PhraseAccumulator } from './phrase-accumulator'
+import { PredictionStabilizer } from './prediction-stabilizer'
 
 console.log('[TruVision] Content script initialized on Google Meet.')
 
@@ -197,6 +198,8 @@ function updateSpokenUI(sentence: string) {
     spokenPanel.innerHTML = `Spoken: <span style="color:#81C784;">"${sentence}"</span>`
   }
 }
+
+const predictionStabilizer = new PredictionStabilizer({ windowSize: 3, minVotes: 2 })
 
 const phraseAccumulator = new PhraseAccumulator({
   duplicateDebounceMs: 1200,
@@ -441,6 +444,7 @@ function startSession() {
         latestFramesRef = []
         latestServerDebug = null
         phraseAccumulator.reset()
+        predictionStabilizer.reset()
         if (isolatedBtn) {
           isolatedBtn.textContent = 'Start Cap'
           isolatedBtn.style.background = '#2e7d32'
@@ -698,6 +702,7 @@ async function startWebcamCapture() {
             frames.length = 0
           }
           phraseAccumulator.finalizePhrase()
+          predictionStabilizer.reset()
           setVisionStatus(`Sign: <span style="color:#90CAF9;">Ready</span>`)
         }
       } else {
@@ -787,6 +792,7 @@ async function startWebcamCapture() {
 function stopWebcamCapture() {
   webcamInitGeneration += 1
   phraseAccumulator.reset()
+  predictionStabilizer.reset()
   if (captureFrameId !== null) {
     cancelAnimationFrame(captureFrameId)
     captureFrameId = null
@@ -813,6 +819,9 @@ chrome.runtime.onMessage.addListener(
     if (type === 'SIGN_DEBUG') {
       latestServerDebug = payload
       const state = typeof payload.state === 'string' ? payload.state : ''
+      if (state === 'NO_HAND' || state === 'IDLE') {
+        predictionStabilizer.reset()
+      }
       if (state === 'UNKNOWN' && !isIsolatedCapturing) {
         setVisionStatus(`Sign: <span style="color:#9e9e9e;">Unknown (rejected)</span>`)
       }
@@ -823,10 +832,14 @@ chrome.runtime.onMessage.addListener(
       if (state !== 'RECOGNIZED') return
       const sign = typeof payload.sign === 'string' ? payload.sign : ''
       const confidence = typeof payload.confidence === 'number' ? payload.confidence : 0
-      console.log(`[TruVision] Sign recognized: ${sign} (${Math.round(confidence * 100)}%)`)
-      if (sign) {
-        updateSignsUI(sign, confidence)
-        phraseAccumulator.addSign(sign, confidence)
+      const isolated = payload.isolated_capture === true
+      const stableSign = predictionStabilizer.push(sign, isolated)
+      console.log(
+        `[TruVision] Sign recognized: ${sign} (${Math.round(confidence * 100)}%) stable=${stableSign ?? 'pending'}`
+      )
+      if (stableSign) {
+        updateSignsUI(stableSign, confidence)
+        phraseAccumulator.addSign(stableSign, confidence)
       }
     } else if (type === 'PHRASE_SPOKEN') {
       const corrected =
