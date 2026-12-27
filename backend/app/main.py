@@ -35,12 +35,17 @@ async def health_check():
     """
     Health check endpoint for container/VM status monitoring.
     """
+    engine = ws_sign.sign_service.engine
+    engine_name = type(engine).__name__
+    engine_ready = bool(getattr(engine, "is_ready", engine_name != "MockSignEngine"))
     return {
         "status": "healthy",
         "version": app.version,
         "services": {
             "gemini_api": "configured" if settings.GEMINI_API_KEY else "unconfigured",
             "supabase_cloud": "configured" if settings.SUPABASE_URL else "unconfigured",
+            "sign_engine": engine_name,
+            "sign_engine_ready": engine_ready,
         },
     }
 

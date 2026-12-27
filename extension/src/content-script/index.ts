@@ -16,6 +16,7 @@ let handLandmarker: HandLandmarker | null = null
 let captureFrameId: number | null = null
 let preferencesLoaded = false
 let webcamInitGeneration = 0
+let wsConnectionStatus = 'disconnected'
 let preferences = {
   tts_enabled: true,
   tts_voice: 'en-IN-Wavenet-B',
@@ -51,6 +52,21 @@ function updateSignsUI(sign?: string, confidence?: number, phraseWords?: string[
         phrasePanel.innerHTML = ''
       }
     }
+  }
+}
+
+function getStatusDotColor(status: string): string {
+  if (status === 'connected') return '#4CAF50'
+  if (status === 'connecting') return '#FFB74D'
+  return '#EF5350'
+}
+
+function updateConnectionDot(status: string) {
+  wsConnectionStatus = status
+  const dot = getOverlayShadow()?.getElementById('truvision-status-dot')
+  if (dot) {
+    dot.style.background = getStatusDotColor(status)
+    dot.title = `Backend: ${status}`
   }
 }
 
@@ -133,7 +149,7 @@ function startSession() {
           backdrop-filter: blur(12px);
         ">
           <div style="display:flex; align-items:center; gap:8px; margin-bottom:10px;">
-            <span style="width:8px;height:8px;background:#4CAF50;border-radius:50%;display:inline-block;"></span>
+            <span id="truvision-status-dot" title="Backend: ${wsConnectionStatus}" style="width:8px;height:8px;background:${getStatusDotColor(wsConnectionStatus)};border-radius:50%;display:inline-block;"></span>
             <strong style="font-size:14px; color:#64B5F6;">TruVision</strong>
           </div>
           <div id="truvision-signs-panel" style="color:#ccc; margin-bottom:4px;">
@@ -169,10 +185,22 @@ function stopSession() {
 
 // ─── Webcam Capture (Landmark stub — MediaPipe wired in later) ───────────────
 
+function setVisionStatus(html: string) {
+  const signsPanel = getOverlayShadow()?.getElementById('truvision-signs-panel')
+  if (signsPanel) {
+    signsPanel.innerHTML = html
+  }
+}
+
 async function startWebcamCapture() {
-  if (!preferences.sign_detection_enabled || webcamStream) return
+  if (!preferences.sign_detection_enabled) {
+    setVisionStatus(`Sign: <span style="color:#888;">Disabled in popup</span>`)
+    return
+  }
+  if (webcamStream) return
   const generation = ++webcamInitGeneration
   console.log('[TruVision] Initializing webcam capture (generation ' + generation + ')...')
+  setVisionStatus(`Sign: <span style="color:#FFB74D;">Requesting camera...</span>`)
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 15 } },
@@ -209,6 +237,7 @@ async function startWebcamCapture() {
     }
     isolatedGlobal.ModuleFactory = ModuleFactory
     const wasmUrl = chrome.runtime.getURL('mediapipe/wasm')
+    setVisionStatus(`Sign: <span style="color:#FFB74D;">Loading hand model...</span>`)
     console.log('[TruVision] Resolving MediaPipe WASM from:', wasmUrl)
     const wasm = await FilesetResolver.forVisionTasks(wasmUrl, true)
     wasm.wasmLoaderPath = ''
@@ -221,11 +250,12 @@ async function startWebcamCapture() {
       },
       runningMode: 'VIDEO',
       numHands: 2,
-      minHandDetectionConfidence: 0.5,
-      minHandPresenceConfidence: 0.5,
-      minTrackingConfidence: 0.5,
+      minHandDetectionConfidence: 0.4,
+      minHandPresenceConfidence: 0.4,
+      minTrackingConfidence: 0.4,
     })
     console.log('[TruVision] MediaPipe HandLandmarker ready. Tracking hands...')
+    setVisionStatus(`Sign: <span style="color:#90CAF9;">Ready (show hand)</span>`)
     if (generation !== webcamInitGeneration || !preferences.sign_detection_enabled) {
       handLandmarker.close()
       handLandmarker = null
@@ -234,22 +264,96 @@ async function startWebcamCapture() {
 
     let lastInferenceTime = 0
     let lastVideoTime = -1
+    let lastTimestampMs = 0
+    let sawFirstFrame = false
+    const captureStartedAt = performance.now()
     const frames: number[][] = []
     let framesSinceSend = 0
     let consecutiveNoHandFrames = 0
+    const frameCanvas = document.createElement('canvas')
+    const frameCtx = frameCanvas.getContext('2d', { willReadFrequently: true })
+    let usingMeetVideo = false
+
+    const getSampleBrightness = (ctx: CanvasRenderingContext2D, w: number, h: number): number => {
+      try {
+        const data = ctx.getImageData(0, 0, Math.min(w, 64), Math.min(h, 48)).data
+        let sum = 0
+        let count = 0
+        for (let i = 0; i < data.length; i += 16) {
+          sum += data[i] + data[i + 1] + data[i + 2]
+          count += 3
+        }
+        return count > 0 ? Math.round(sum / count) : 0
+      } catch {
+        return 128
+      }
+    }
+
+    const findMeetVideo = (): HTMLVideoElement | null => {
+      const videos = Array.from(document.querySelectorAll('video'))
+      return (
+        videos.find(
+          (v) => v !== webcamVideo && v.readyState >= 2 && v.videoWidth >= 160 && v.videoHeight >= 120
+        ) ?? null
+      )
+    }
+
     const capture = (now: number) => {
       captureFrameId = requestAnimationFrame(capture)
-      if (!preferences.sign_detection_enabled || !handLandmarker || !webcamVideo) return
-      if (now - lastInferenceTime < 100 || webcamVideo.currentTime === lastVideoTime) return
+      if (!preferences.sign_detection_enabled || !handLandmarker || !webcamVideo || !frameCtx) return
 
+      let sourceVideo: HTMLVideoElement = webcamVideo
+      if (webcamVideo.readyState < 2 || webcamVideo.videoWidth === 0 || usingMeetVideo) {
+        const meetVideo = findMeetVideo()
+        if (meetVideo) {
+          sourceVideo = meetVideo
+          usingMeetVideo = true
+        } else if (!sawFirstFrame && now - captureStartedAt > 3000) {
+          setVisionStatus(`Sign: <span style="color:#ef5350;">No camera frames (check cam)</span>`)
+          return
+        } else {
+          return
+        }
+      }
+
+      if (now - lastInferenceTime < 100) return
+      if (!usingMeetVideo && sourceVideo.currentTime === lastVideoTime) return
+
+      const w = Math.min(sourceVideo.videoWidth, 640)
+      const h = Math.round((sourceVideo.videoHeight / sourceVideo.videoWidth) * w)
+      if (w <= 0 || h <= 0) return
+      if (frameCanvas.width !== w || frameCanvas.height !== h) {
+        frameCanvas.width = w
+        frameCanvas.height = h
+      }
+
+      frameCtx.drawImage(sourceVideo, 0, 0, w, h)
+      const brightness = getSampleBrightness(frameCtx, w, h)
+      if (!usingMeetVideo && brightness < 3) {
+        const meetVideo = findMeetVideo()
+        if (meetVideo) {
+          usingMeetVideo = true
+          sourceVideo = meetVideo
+          frameCtx.drawImage(sourceVideo, 0, 0, w, h)
+        }
+      }
+
+      sawFirstFrame = true
       lastInferenceTime = now
-      lastVideoTime = webcamVideo.currentTime
-      const result = handLandmarker.detectForVideo(webcamVideo, Math.round(now))
-      const hands = result.landmarks.flatMap((points, index) => {
-        const side = result.handednesses[index]?.[0]?.categoryName
-        return side === 'Left' || side === 'Right'
-          ? [{ side: side as 'Left' | 'Right', points: points as NormalizedLandmark[] }]
-          : []
+      lastVideoTime = sourceVideo.currentTime
+      const ts = Math.max(Math.round(now), lastTimestampMs + 1)
+      lastTimestampMs = ts
+
+      const result = handLandmarker.detectForVideo(frameCanvas, ts)
+      const hands = result.landmarks.map((points, index) => {
+        const rawSide = result.handednesses[index]?.[0]?.categoryName
+        const side: 'Left' | 'Right' =
+          rawSide === 'Left' || rawSide === 'Right'
+            ? rawSide
+            : index === 0
+              ? 'Right'
+              : 'Left'
+        return { side, points: points as NormalizedLandmark[] }
       })
 
       if (hands.length === 0) {
@@ -260,18 +364,19 @@ async function startWebcamCapture() {
             frames.length = 0
           }
           phraseAccumulator.finalizePhrase()
-          const shadow = getOverlayShadow()
-          const signsPanel = shadow?.getElementById('truvision-signs-panel')
-          if (signsPanel && signsPanel.innerHTML.includes('Tracking hand')) {
-            signsPanel.innerHTML = `Sign: <strong style="color:#64B5F6;">—</strong>`
-          }
+          const srcLabel = usingMeetVideo ? 'meet' : 'cam'
+          setVisionStatus(
+            `Sign: <span style="color:#90CAF9;">Ready (show hand · ${srcLabel} ${w}x${h})</span>`
+          )
         }
       } else {
         consecutiveNoHandFrames = 0
-        const shadow = getOverlayShadow()
-        const signsPanel = shadow?.getElementById('truvision-signs-panel')
-        if (signsPanel && signsPanel.innerHTML.includes('—')) {
-          signsPanel.innerHTML = `Sign: <span style="color:#FFB74D;">Tracking hand...</span>`
+        const signsPanel = getOverlayShadow()?.getElementById('truvision-signs-panel')
+        const currentText = signsPanel?.textContent ?? ''
+        if (!currentText.includes('%')) {
+          setVisionStatus(
+            `Sign: <span style="color:#FFB74D;">Tracking ${hands.length} hand${hands.length > 1 ? 's' : ''} (${frames.length}/30)...</span>`
+          )
         }
       }
 
@@ -366,15 +471,22 @@ chrome.runtime.onMessage.addListener(
 
 setInterval(checkSession, 2000)
 
-chrome.storage.local.get('user_preferences', (result) => {
+chrome.storage.local.get(['user_preferences', 'ws_connection_status'], (result) => {
   const storedPreferences = result['user_preferences']
   if (storedPreferences && typeof storedPreferences === 'object') {
     preferences = { ...preferences, ...storedPreferences }
+  }
+  if (typeof result['ws_connection_status'] === 'string') {
+    updateConnectionDot(result['ws_connection_status'])
   }
   preferencesLoaded = true
 })
 
 chrome.storage.onChanged.addListener((changes) => {
+  const updatedStatus = changes['ws_connection_status']?.newValue
+  if (typeof updatedStatus === 'string') {
+    updateConnectionDot(updatedStatus)
+  }
   const updatedPreferences = changes['user_preferences']?.newValue
   if (updatedPreferences && typeof updatedPreferences === 'object') {
     const wasSignDetectionEnabled = preferences.sign_detection_enabled

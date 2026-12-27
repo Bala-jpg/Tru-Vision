@@ -13,6 +13,24 @@ export class WebSocketRecoveryManager<T = unknown> {
     this.wsUrl = wsUrl
   }
 
+  public ensureConnected(onMessage?: (msg: T) => void) {
+    if (
+      this.ws &&
+      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+    ) {
+      if (onMessage) {
+        this.onMessageCallback = onMessage
+      }
+      return
+    }
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+    this.reconnectAttempts = 0
+    this.connect(onMessage)
+  }
+
   public connect(onMessage?: (msg: T) => void) {
     if (onMessage) {
       this.onMessageCallback = onMessage

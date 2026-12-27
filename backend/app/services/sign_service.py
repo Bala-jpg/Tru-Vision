@@ -15,6 +15,7 @@ from app.services.sign_engine import (
     BaseSignEngine,
     LSTMSignEngine,
     MockSignEngine,
+    NumpyTransformerSignEngine,
     TransformerSignEngine,
 )
 
@@ -45,6 +46,15 @@ class SignService:
             if transformer_engine.is_ready:
                 print("[SignService] Active engine: TransformerSignEngine (1D-CNN + Transformer)")
                 return transformer_engine
+
+            # Zero-TensorFlow fallback (avoids unsigned DLL blocks under Windows Application Control)
+            numpy_engine = NumpyTransformerSignEngine(transformer_weights, transformer_labels)
+            if numpy_engine.is_ready:
+                print(
+                    "[SignService] Active engine: NumpyTransformerSignEngine "
+                    "(1D-CNN + Transformer via pure NumPy)"
+                )
+                return numpy_engine
             print("[SignService] Transformer weights not ready; falling back to LSTM.")
 
         # Fallback: LSTM engine
@@ -53,7 +63,7 @@ class SignService:
             print("[SignService] Active engine: LSTMSignEngine")
             return lstm_engine
 
-        print("[SignService] Neural weights unavailable. Active engine: MockSignEngine")
+        print("[SignService] WARNING: Neural weights unavailable. Active engine: MockSignEngine")
         return MockSignEngine()
 
     def set_engine(self, engine: BaseSignEngine) -> None:
@@ -91,24 +101,21 @@ class SignService:
         if active_ratio < 0.30:
             return "idle", 0.0
 
-        # 2. Check Static Pose First:
-        # Hand shape (open palm, thumbs up, etc.) is geometrically invariant to slight translation/sensor jitter.
-        active_frames = [f for f in seq_array if np.any(f != 0.0)]
-        latest_frame = active_frames[-1] if active_frames else seq_array[-1]
-        static_result = StaticPoseClassifier.classify_frame(latest_frame)
-        if static_result:
-            pose_name, pose_conf = static_result
-            return pose_name, pose_conf
-
-        # 3. Motion Energy Gate: measure displacement across frames
+        # 2. Motion Energy Gate: measure displacement across frames.
+        # Dynamic signing (energy >= 0.25) goes directly to the neural sequence model;
+        # static geometric poses only apply when the hand is held relatively still.
         motion_energy = MotionAnalyzer.compute_motion_energy(seq_array)
 
-        # If motion is below dynamic threshold (~0.45) and no static pose matched,
-        # the hand is either stationary or resting (suppresses Bi-LSTM hallucinations).
-        if motion_energy < 0.45:
+        if motion_energy < 0.25:
+            active_frames = [f for f in seq_array if np.any(f != 0.0)]
+            latest_frame = active_frames[-1] if active_frames else seq_array[-1]
+            static_result = StaticPoseClassifier.classify_frame(latest_frame)
+            if static_result:
+                pose_name, pose_conf = static_result
+                return pose_name, pose_conf
             return "idle", 0.0
 
-        # 4. Dynamic Motion: Delegate to neural sequence engine
+        # 3. Dynamic Motion: Delegate to neural sequence engine
         label, conf = self.engine.predict(seq_array)
         if label == "idle":
             return "idle", 0.0

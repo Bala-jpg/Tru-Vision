@@ -37,16 +37,16 @@ function initWebSockets(tabId?: number) {
   }
   if (!signWs) {
     signWs = new WebSocketRecoveryManager<Record<string, unknown>>(signWsUrl)
-    signWs.connect((prediction: Record<string, unknown>) => {
-      broadcastToActiveTab('SIGN_RECOGNIZED', prediction)
-    })
   }
+  signWs.ensureConnected((prediction: Record<string, unknown>) => {
+    broadcastToActiveTab('SIGN_RECOGNIZED', prediction)
+  })
   if (!speechWs) {
     speechWs = new WebSocketRecoveryManager<Record<string, unknown>>(speechWsUrl)
-    speechWs.connect((transcript: Record<string, unknown>) => {
-      broadcastToActiveTab('SPEECH_TRANSCRIBED', transcript)
-    })
   }
+  speechWs.ensureConnected((transcript: Record<string, unknown>) => {
+    broadcastToActiveTab('SPEECH_TRANSCRIBED', transcript)
+  })
 }
 
 function connectSessionSockets(tabId: number) {
